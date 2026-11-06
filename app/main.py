@@ -99,7 +99,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         legacy_provider="openai" if world_id == "resident" else None,
     )
     gateway = WebGateway(store)
-    engine = Engine(store, provider, fetcher=gateway)
+    engine = Engine(store, provider, fetcher=gateway, max_soft_failures=2)
     snapshots = DailySnapshots(
         settings.data_dir,
         settings.data_dir / "automatic-backups",
