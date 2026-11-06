@@ -265,3 +265,11 @@ def test_autonomy_can_follow_public_links_but_cannot_encode_private_chat_in_new_
     with pytest.raises(NetworkDenied, match="Новый URL"):
         gate.fetch("https://example.org/next?text=private-conversation")
     assert len(calls) == before
+
+
+def test_title_from_path_fallback():
+    from app.network import _title_from_path
+
+    url = "https://ru.wikipedia.org/wiki/%D0%A4%D1%83%D0%B3%D0%B0?action=render"
+    assert _title_from_path(url, "ru.wikipedia.org") == "Фуга — ru.wikipedia.org"
+    assert _title_from_path("https://example.org/", "example.org") == "example.org"

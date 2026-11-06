@@ -13,7 +13,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +34,13 @@ DEFAULT_HOSTS = [
 _DNS_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="public-dns")
 _DNS_SLOTS = threading.BoundedSemaphore(2)
 
+
+
+def _title_from_path(url: str, host: str) -> str:
+    """Readable fallback for title-less pages such as MediaWiki ?action=render."""
+    segment = unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]).replace("_", " ")
+    segment = "".join(ch for ch in segment if ch.isprintable()).strip()
+    return f"{segment} — {host}" if segment else host
 
 class NetworkDenied(RuntimeError):
     pass
@@ -425,7 +432,7 @@ class WebGateway:
             parser.feed(decoded)
             text = re.sub(r"[ \t]+", " ", "".join(parser.parts))
             text = re.sub(r"\n{3,}", "\n\n", text).strip()
-            title = " ".join(parser.title).strip() or host
+            title = " ".join(parser.title).strip() or _title_from_path(final_url, host)
             links = []
             for link in parser.links:
                 try:
