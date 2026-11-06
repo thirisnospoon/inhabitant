@@ -23,6 +23,7 @@ from app.snapshots import DailySnapshots
 from app.storage import Store
 
 logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 
 class ChatInput(BaseModel):
@@ -311,6 +312,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
                 "telegram": {
                     "enabled": bridge is not None,
                     "linked": bool(store.get(db, "telegram_chats")),
+                    **(bridge.health if bridge is not None else {}),
                 },
             }
 

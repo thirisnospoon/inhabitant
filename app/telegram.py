@@ -120,6 +120,7 @@ class TelegramBridge:
         self.allowed = allowed
         self.transport = transport or self._http
         self.stop = threading.Event()
+        self.health: dict[str, Any] = {"running": False, "last_poll_at": None, "last_error": None}
 
     def _http(self, method: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         request = urllib.request.Request(
@@ -212,14 +213,17 @@ class TelegramBridge:
             self.handle(update)
 
     def run(self) -> None:
+        self.health["running"] = True
         failures = 0
         while not self.stop.is_set():
             try:
                 self.flush_outbox()
                 self.poll_once()
                 failures = 0
+                self.health["last_poll_at"] = datetime.now().astimezone().isoformat()
             except Exception as exc:  # noqa: BLE001 - the bridge must survive network trouble
                 failures += 1
+                self.health["last_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
                 logger.warning("Telegram bridge error (%s)", type(exc).__name__)
                 self.stop.wait(min(300, 5 * 2 ** min(failures, 6)))
 
