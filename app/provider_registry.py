@@ -379,6 +379,7 @@ class ModelRouter:
         policy: ModelPolicy,
         *,
         system_instructions: str = "",
+        dialogue_instructions: str = "",
         prompt_version: str = "unspecified",
         queue_limit: int = 64,
     ) -> None:
@@ -386,6 +387,7 @@ class ModelRouter:
             raise ValueError("queue_limit must be positive")
         self.registry, self.policy = registry, policy
         self.system_instructions, self.prompt_version = system_instructions, prompt_version
+        self.dialogue_instructions = dialogue_instructions or system_instructions
         self._condition = threading.Condition()
         self._queue: list[tuple[int, int, ModelPurpose]] = []
         self._sequence = 0
@@ -508,7 +510,7 @@ class ModelRouter:
             dialogue_request(
                 text,
                 context,
-                self.system_instructions,
+                self.dialogue_instructions,
                 self.prompt_version,
                 **self._limits("dialogue"),
             )

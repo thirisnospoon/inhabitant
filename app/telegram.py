@@ -36,6 +36,14 @@ def allowed_ids(raw: str) -> set[int]:
     return result
 
 
+def owner_id(raw: str) -> int | None:
+    """The first listed ID is the person who runs this world."""
+    for part in raw.replace(";", ",").split(","):
+        if part.strip().isdigit():
+            return int(part.strip())
+    return None
+
+
 def read_token(path: Path) -> str | None:
     try:
         token = path.read_text(encoding="utf-8").strip()
@@ -112,12 +120,14 @@ class TelegramBridge:
         token: str,
         allowed: set[int],
         *,
+        owner: int | None = None,
         transport: Callable[[str, dict[str, Any], float], dict[str, Any]] | None = None,
     ):
         self.engine = engine
         self.store = engine.store
         self._token = token
         self.allowed = allowed
+        self.owner = owner
         self.transport = transport or self._http
         self.stop = threading.Event()
         self.health: dict[str, Any] = {"running": False, "last_poll_at": None, "last_error": None}
@@ -182,6 +192,19 @@ class TelegramBridge:
             chats = self.store.get(db, "telegram_chats") or {}
             chats[str(sender)] = chat["id"]
             self.store.set(db, "telegram_chats", chats)
+            person = message.get("from") or {}
+            people = self.store.get(db, "people") or {}
+            name = " ".join(
+                str(person.get(key, "")).strip()[:60] for key in ("first_name", "last_name")
+            ).strip()
+            people[str(sender)] = {
+                "name": name or None,
+                "username": str(person.get("username", ""))[:40] or None,
+                "relation": "the person who created and runs this world"
+                if sender == self.owner
+                else "an allowed contact",
+            }
+            self.store.set(db, "people", people)
         if not isinstance(text, str) or not text.strip():
             self.send(chat["id"], "Пока я понимаю только текст.")
             return
@@ -193,7 +216,7 @@ class TelegramBridge:
         except RuntimeError:
             pass
         try:
-            answer = self.engine.chat(text.strip()[:4000])
+            answer = self.engine.chat(text.strip()[:4000], person=str(sender), channel="telegram")
         except Exception as exc:  # noqa: BLE001 - never leak provider details into the chat
             logger.warning("Telegram reply failed (%s)", type(exc).__name__)
             answer = "Сейчас не получается ответить. Попробуй чуть позже."

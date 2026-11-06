@@ -177,6 +177,7 @@ class Engine:
         provider = self.provider.name
         with self.store.transaction() as db:
             context.update(selfhood.self_context(self.store, db))
+            context["visitor"] = selfhood.visitor_context(self.store, db)
             contact = (
                 messaging.outbound_state(self.store, db, self.clock.now(), provider)
                 if self.messaging_enabled
@@ -814,7 +815,26 @@ class Engine:
                     created_at=self.clock.now().isoformat(),
                 )
 
-    def chat(self, text: str) -> str:
+    DIALOGUE_DROP = (
+        "available_actions",
+        "candidate_intentions",
+        "appraisal_policy",
+        "repeat_policy",
+        "context_policy",
+    )
+
+    def dialogue_context(self, text: str, person: str | None, channel: str) -> dict[str, Any]:
+        context = self.context(text)
+        for key in self.DIALOGUE_DROP:
+            context.pop(key, None)
+        if context.pop("sleep", None):
+            context["you_are"] = "asleep at night; the message woke you"
+        with self.store.transaction() as db:
+            context["visitor"] = selfhood.visitor_context(self.store, db, person)
+        context["visitor"]["channel"] = channel
+        return context
+
+    def chat(self, text: str, person: str | None = None, channel: str = "web") -> str:
         # Conversation serialization never blocks administrative controls.
         with self.chat_lock:
             with self.store.transaction() as db:
@@ -837,7 +857,7 @@ class Engine:
                     created_at=self.clock.now().isoformat(),
                 )
             try:
-                answer = self.provider.reply(text, self.context(text))
+                answer = self.provider.reply(text, self.dialogue_context(text, person, channel))
                 if not isinstance(answer, str) or not answer.strip():
                     raise ValueError("Provider returned empty response")
                 with self.store.transaction() as db:

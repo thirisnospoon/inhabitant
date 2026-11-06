@@ -84,7 +84,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
             ProviderRegistry,
             ProviderRoute,
         )
-        from app.providers import PROMPT_VERSION, SYSTEM
+        from app.providers import DIALOGUE_SYSTEM, PROMPT_VERSION, SYSTEM
 
         adapter = FakeModelAdapter(provider) if settings.provider == "fake" else provider
         registry = ProviderRegistry()
@@ -94,6 +94,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
             registry,
             ModelPolicy(routes={"decision": route, "dialogue": route}),
             system_instructions=SYSTEM,
+            dialogue_instructions=DIALOGUE_SYSTEM,
             prompt_version=PROMPT_VERSION,
         )
     world_id = settings.world_id or ("resident" if settings.provider != "fake" else None)
@@ -109,6 +110,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         Path(os.getenv("TELEGRAM_BOT_TOKEN_FILE", "/run/secrets/telegram_bot_token"))
     )
     telegram_allowed = telegram.allowed_ids(os.getenv("TELEGRAM_ALLOWED_USER_IDS", ""))
+    telegram_owner = telegram.owner_id(os.getenv("TELEGRAM_ALLOWED_USER_IDS", ""))
     telegram_ready = bool(telegram_token and telegram_allowed and not missing)
     engine = Engine(
         store,
@@ -119,7 +121,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         messaging_enabled=telegram_ready,
     )
     bridge = (
-        telegram.TelegramBridge(engine, telegram_token, telegram_allowed)
+        telegram.TelegramBridge(engine, telegram_token, telegram_allowed, owner=telegram_owner)
         if telegram_ready and telegram_token
         else None
     )

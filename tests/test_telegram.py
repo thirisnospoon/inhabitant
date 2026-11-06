@@ -125,3 +125,24 @@ def test_open_web_accepts_any_public_host_but_not_private_ones():
         checked_url("https://example.com/a", ["ru.wikipedia.org"])
     with pytest.raises(NetworkDenied):
         checked_url("https://printer.local/", None)
+
+
+class Recording(Scripted):
+    def reply(self, text, context):
+        self.contexts.append(context)
+        return "привет, Андрей"
+
+
+def test_dialogue_knows_the_owner_and_has_no_action_menu(tmp_path):
+    provider = Recording()
+    engine = Engine(Store(tmp_path), provider, Clock(NOON), messaging_enabled=True)
+    upd = update(1, OWNER, "ты меня узнаёшь?")
+    upd["message"]["from"].update(first_name="Andrey", last_name="Yelshyn", username="benbarrett")
+    bridge = telegram.TelegramBridge(engine, "t", {OWNER}, owner=OWNER, transport=Transport([upd]))
+    bridge.poll_once()
+    context = provider.contexts[-1]
+    assert "available_actions" not in context and "appraisal_policy" not in context
+    assert context["visitor"]["name"] == "Andrey Yelshyn"
+    assert context["visitor"]["relation"] == "the person who created and runs this world"
+    assert context["visitor"]["channel"] == "telegram"
+    assert engine.context()["visitor"]["telegram_username"] == "benbarrett"

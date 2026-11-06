@@ -28,6 +28,7 @@ class SleepInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     self_model: str = Field(min_length=1, max_length=SELF_MODEL_CHARS)
     day_note: str = Field(min_length=1, max_length=DAY_NOTE_CHARS)
+    about_visitor: str = Field(default="", max_length=1000)
 
 
 def night_id(now: datetime) -> str | None:
@@ -182,6 +183,26 @@ def self_context(store: Any, db: Any) -> dict[str, Any]:
     }
 
 
+def visitor_context(store: Any, db: Any, person: str | None = None) -> dict[str, Any]:
+    people = store.get(db, "people") or {}
+    if person is None:
+        person = next(
+            (k for k, v in people.items() if v.get("relation", "").startswith("the person")),
+            next(iter(people), None),
+        )
+    known = people.get(person or "", {})
+    notes = store.get(db, "visitor_notes") or {}
+    return {
+        "name": known.get("name"),
+        "telegram_username": known.get("username"),
+        "relation": known.get("relation", "unknown; not introduced yet"),
+        "your_notes": notes.get("text", ""),
+        "notes_written_at": notes.get("written_at"),
+        "basis": "name and relation come from the channel and the world's configuration; "
+        "your_notes are written only by you",
+    }
+
+
 def day_review(store: Any, db: Any, provider: str) -> dict[str, Any]:
     since = store.get(db, "last_sleep_event_id") or 0
     scope = store.scope("events", provider)
@@ -238,7 +259,9 @@ SLEEP_ACTION = (
     "text about who you are as far as your own experience shows: what draws you, what bores "
     "you, habits you notice, open questions about yourself, what changed. Rewrite, keep or "
     "drop parts of the old one freely; do not invent a past the events do not show. day_note "
-    "is what this day was for you and what is worth keeping. source_event_ids: up to 8 "
+    "is what this day was for you and what is worth keeping. Optional about_visitor "
+    "(0..1000 chars): your own notes about the person you talk with (visitor), rewritten "
+    "from your conversations; empty keeps the old notes. source_event_ids: up to 8 "
     "moments of the day worth remembering; other old moments will fade from easy recall. "
     "You wake in the morning."
 )
@@ -284,6 +307,12 @@ def apply_sleep(
             },
         ],
     )
+    if value.about_visitor.strip():
+        store.set(
+            db,
+            "visitor_notes",
+            {"text": value.about_visitor.strip(), "written_at": now.isoformat()},
+        )
     kept = set(store.get(db, "kept_memories") or []) | set(important_ids)
     store.set(db, "kept_memories", sorted(kept)[-400:])
     store.set(db, "last_sleep_night", night)
