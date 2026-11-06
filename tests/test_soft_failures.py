@@ -98,3 +98,22 @@ def test_world_events_are_deterministic_and_in_context(tmp_path):
     assert first["season"] == "осень" and first["part_of_day"] == "день"
     engine = Engine(Store(tmp_path), Scripted([]), FakeClock())
     assert "weather" in engine.context()["world_events"]
+
+
+def test_denied_fetch_is_soft(tmp_path):
+    from app.network import NetworkDenied
+
+    class Denying:
+        def policy(self):
+            return {"enabled": True, "allowed_hosts": ["example.org"]}
+
+        def fetch(self, url):
+            raise NetworkDenied("quota")
+
+    fetch = Decision(kind="fetch_source", reason="f", source_url="https://example.org/")
+    engine = Engine(
+        Store(tmp_path), Scripted([fetch]), FakeClock(), fetcher=Denying(), max_soft_failures=2
+    )
+    with pytest.raises(NetworkDenied):
+        engine.step()
+    assert state(engine.store, "paused") is False

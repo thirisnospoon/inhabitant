@@ -13,6 +13,7 @@ from app.creative import MidiSpec, SvgSpec, ToolResult, render_midi, render_svg
 from app.domain import Decision, ModelProvider, ProviderUnavailable, SourceFetcher
 from app.knowledge import KnowledgeInput, KnowledgeStore
 from app.life import Clock, SystemClock, recovered, transition
+from app.network import NetworkDenied
 from app.storage import KNOWLEDGE_READ_BYTES, Store, artifact_spec_excerpt, bounded_context
 from app.world_events import world_events
 
@@ -86,6 +87,7 @@ class Engine:
                 key
                 in {
                     "daily_limit",
+                    "fetches_today",
                     "daily_quota",
                     "daily_requests",
                     "used_today",
@@ -329,8 +331,9 @@ class Engine:
                 ):
                     self._error(exc.failure_code, exc.public_message)
                 raise
-            except ValueError:
-                # The model chose something malformed or impossible (bad JSON spec,
+            except (ValueError, NetworkDenied):
+                # The model chose something malformed or impossible (or a fetch the
+                # network policy refused) (bad JSON spec,
                 # missing reference, repeated text). Nothing was applied, so this is
                 # a failed attempt, not a reason to stop living.
                 if not self._soft_failure("decision_rejected"):
