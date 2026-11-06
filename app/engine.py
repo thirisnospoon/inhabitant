@@ -14,6 +14,7 @@ from app.domain import Decision, ModelProvider, ProviderUnavailable, SourceFetch
 from app.knowledge import KnowledgeInput, KnowledgeStore
 from app.life import Clock, SystemClock, recovered, transition
 from app.storage import KNOWLEDGE_READ_BYTES, Store, artifact_spec_excerpt, bounded_context
+from app.world_events import world_events
 
 
 class Engine:
@@ -108,6 +109,9 @@ class Engine:
         context["network"] = network
         context["life_state"] = recovered(
             context.get("life_state"), self.store.life_owner(self.provider.name), self.clock.now()
+        )
+        context["world_events"] = world_events(
+            self.clock.now(), self.store.owner(self.provider.name), context.get("library")
         )
         context["candidate_intentions"] = [
             {"kind": "continue_or_finish", "project_id": p["id"], "title": p["title"]}

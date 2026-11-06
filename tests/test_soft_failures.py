@@ -47,7 +47,9 @@ def write(text):
 
 def test_rejected_decision_backs_off_without_pausing(tmp_path):
     clock = FakeClock()
-    engine = Engine(Store(tmp_path), Scripted([bad_read(), write("ok")]), clock, max_soft_failures=2)
+    engine = Engine(
+        Store(tmp_path), Scripted([bad_read(), write("ok")]), clock, max_soft_failures=2
+    )
     with pytest.raises(ValueError):
         engine.step()
     assert state(engine.store, "paused") is False
@@ -84,3 +86,15 @@ def test_default_engine_stays_strict(tmp_path):
     with pytest.raises(ValueError):
         engine.step()
     assert state(engine.store, "paused") is True
+
+
+def test_world_events_are_deterministic_and_in_context(tmp_path):
+    from app.world_events import world_events
+
+    now = datetime(2026, 11, 6, 12, 0, tzinfo=UTC)  # 14:00 local
+    lib = [{"id": "s1", "title": "Каштанка"}]
+    first = world_events(now, "w", lib)
+    assert first == world_events(now, "w", lib)
+    assert first["season"] == "осень" and first["part_of_day"] == "день"
+    engine = Engine(Store(tmp_path), Scripted([]), FakeClock())
+    assert "weather" in engine.context()["world_events"]

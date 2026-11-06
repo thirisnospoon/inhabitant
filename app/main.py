@@ -176,7 +176,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         if hasattr(provider, "close"):
             provider.close()
 
-    application = FastAPI(title="Digital Life", version="0.6.0", lifespan=lifespan)
+    application = FastAPI(title="Digital Life", version="0.7.0", lifespan=lifespan)
     application.state.engine = engine
 
     @application.middleware("http")
