@@ -1,0 +1,17 @@
+.venv
+__pycache__
+.pytest_cache
+.ruff_cache
+.git
+data
+backups
+*.db
+*.sqlite*
+.env
+.env.*
+!.env.example
+.secrets
+preview*.jpg
+tests
+output
+.mypy_cache

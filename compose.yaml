@@ -1,0 +1,49 @@
+name: life-experiment
+services:
+  character:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18880:8000"
+    environment:
+      DATA_DIR: ${CHARACTER_DATA_DIR:-/data/live}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-openai}
+      CHARACTER_WORLD_ID: ${CHARACTER_WORLD_ID:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      OLLAMA_LOCAL_ONLY_CONFIRMED: ${OLLAMA_LOCAL_ONLY_CONFIRMED:-0}
+      OLLAMA_STRUCTURED_OUTPUTS_VERIFIED: ${OLLAMA_STRUCTURED_OUTPUTS_VERIFIED:-0}
+      STEP_INTERVAL_SECONDS: ${STEP_INTERVAL_SECONDS:-120}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
+      OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
+      OPENAI_INPUT_USD_PER_MILLION: ${OPENAI_INPUT_USD_PER_MILLION:-}
+      OPENAI_CACHED_INPUT_USD_PER_MILLION: ${OPENAI_CACHED_INPUT_USD_PER_MILLION:-}
+      OPENAI_OUTPUT_USD_PER_MILLION: ${OPENAI_OUTPUT_USD_PER_MILLION:-}
+      OPENAI_MAX_OUTPUT_TOKENS: ${OPENAI_MAX_OUTPUT_TOKENS:-1200}
+      OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-45}
+      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-}
+      MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-}
+    secrets:
+      - openai_api_key
+    volumes:
+      - character-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+volumes:
+  character-data:
+secrets:
+  openai_api_key:
+    file: ./.secrets/openai_api_key

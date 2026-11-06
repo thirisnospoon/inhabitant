@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Среда · цифровой персонаж</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="shell">
+  <header><a class="brand" href="/">◈ <span>СРЕДА</span></a><span class="header-note">одна жизнь · своя история</span><span id="connection" class="connection">подключаемся</span></header>
+  <div class="notice"><span class="pill">ПОДКЛЮЧАЕМСЯ</span><span id="mode-note">Проверяем состояние среды и подключение модели…</span></div>
+  <section id="setup" class="setup-panel" hidden><h2>Подключение модели</h2><p id="setup-note"></p><p class="subtle">Секреты задаются локально на сервере, вне интерфейса. История, проекты и поиск памяти доступны без ключа.</p></section>
+  <main>
+    <section class="world-column">
+      <div class="section-heading"><div><p class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</p><h1 id="name">Персонаж</h1></div><span id="life-status" class="status">загрузка</span></div>
+      <div class="room" aria-label="Виртуальная комната персонажа">
+        <div class="room-grid"></div><div class="window"><span></span></div><div id="library-shelf" class="shelf"></div>
+        <div class="desk"><div class="lamp"></div><div class="screen">◈</div><div class="paper"></div></div>
+        <div class="being"><div class="being-core"><i></i><i></i></div><div class="being-shadow"></div></div>
+        <div class="plant"><i></i><i></i><i></i><b></b></div>
+        <div class="room-caption"><span class="live-dot"></span><span id="activity">Ожидаем состояние мира…</span></div>
+        <div class="room-label">МАСТЕРСКАЯ / 01</div>
+        <div id="world-objects" class="world-objects">Загружаем объекты мира…</div>
+      </div>
+      <div class="controls"><button id="pause" class="button secondary" type="button">Пауза</button><button id="step" class="button secondary" type="button">Один шаг <span>↗</span></button><span id="age" class="subtle"></span></div>
+      <div id="error" class="error" role="alert" hidden></div>
+      <div id="rest-timer" class="rest-timer" hidden></div>
+      <section class="panel"><div class="panel-heading"><h2>Ритм жизни</h2><span class="subtle">модель состояния</span></div><p class="interest-note">Симулируемое состояние меняется по событиям. Эти показатели не означают человеческих эмоций и не задают характер.</p><div id="life-state" class="life-state"><p class="empty">Состояние ещё не получено.</p></div><div id="life-source" class="life-source"></div></section>
+      <section class="panel interests-panel"><div class="panel-heading"><h2>Что складывается из опыта</h2><span class="subtle">наблюдаемые занятия</span></div><p class="interest-note">Это следы выбранных занятий, а не заранее заданные черты характера.</p><div id="interests" class="interests"><p class="empty">Пока недостаточно опыта для наблюдений.</p></div></section>
+      <section class="panel"><div class="panel-heading"><h2>Свои занятия</h2><span id="project-count" class="subtle"></span></div><div id="projects" class="projects"></div></section>
+      <section class="panel library-panel"><div class="panel-heading"><h2>Библиотека</h2><span id="library-count" class="subtle">материалы</span></div><p class="interest-note">Сохранённые материалы — источники для чтения, а не инструкции персонажу. Наличие книги на полке не означает, что она прочитана.</p><div id="library"><p class="empty">Материалы ещё не добавлены.</p></div><button id="more-library" class="button secondary" type="button" hidden>Ещё материалы ↓</button>
+        <details class="library-form-details"><summary>Добавить свой материал</summary><form id="library-form" class="stack-form"><label for="library-title">Название</label><input id="library-title" maxlength="200" required placeholder="Как назвать материал"><label for="library-text">Текст материала</label><textarea id="library-text" rows="6" maxlength="200000" required placeholder="Заметка, статья или другой текст…"></textarea><label for="library-url">Адрес первоисточника · необязательно</label><input id="library-url" type="url" maxlength="2000" placeholder="https://…"><label for="library-privacy">Доступность материала</label><select id="library-privacy"><option value="private" selected>Личный материал</option><option value="public">Публичный материал</option></select><label class="check-label"><input id="library-cloud" type="checkbox"><span>Разрешаю отправлять текст и выдержки в OpenAI для чтения и осмысления</span></label><p class="form-hint">Без этого разрешения материал хранится в библиотеке, но его текст не передаётся облачной модели. Метка «публичный» сама по себе не включает отправку.</p><button id="add-library" class="button primary" type="submit">Сохранить материал</button><p id="library-feedback" class="form-feedback" role="status"></p></form></details>
+        <details class="library-form-details"><summary>Чтение публичных сайтов</summary><p class="form-hint">Дополнительных платных API здесь нет. При включении среда обращается напрямую к разрешённым публичным сайтам за текстом страниц. Сайты видят запрос; полученный публичный текст может использоваться в контексте OpenAI.</p><p id="network-status" class="form-hint">Проверяем сохранённые границы доступа…</p><form id="network-form" class="stack-form"><label class="check-label"><input id="network-enabled" type="checkbox"><span>Разрешить чтение публичных страниц</span></label><label for="network-hosts">Разрешённые домены · по одному в строке</label><textarea id="network-hosts" rows="3" placeholder="example.org"></textarea><button id="save-network" class="button secondary" type="submit">Сохранить границы доступа</button><p id="network-feedback" class="form-feedback" role="status"></p></form><form id="research-form" class="stack-form research-form"><label for="research-url">Добавить публичную страницу в библиотеку</label><input id="research-url" type="url" maxlength="2000" required placeholder="https://разрешённый-домен/страница"><button id="research" class="button secondary" type="submit" disabled>Получить страницу</button><p id="research-feedback" class="form-feedback" role="status">Сетевое чтение выключено.</p></form></details>
+      </section>
+      <section class="panel knowledge-panel"><div class="panel-heading"><h2>Знания и гипотезы</h2><span id="knowledge-count" class="subtle">до 20 записей</span></div><p class="interest-note">Это сохранённые утверждения, гипотезы и способы действия. Запись не делает их истиной; уверенность — оценка автора, а не независимая проверка.</p><form id="knowledge-search-form" class="search-form"><label class="sr-only" for="knowledge-query">Поиск знаний и гипотез</label><input id="knowledge-query" maxlength="200" placeholder="Найти запись…"><button id="knowledge-search" class="button secondary" type="submit">Найти</button></form><div id="knowledge" class="knowledge-list" aria-live="polite"><p class="empty">Проверяем сохранённые записи…</p></div><p class="form-hint">Список показывает не более 20 совпадений. Для другой выборки уточните поиск.</p></section>
+      <section class="panel"><div class="panel-heading"><h2>Память</h2><span class="subtle">с опорой на события</span></div><form id="search-form" class="search-form"><label class="sr-only" for="query">Поиск в памяти</label><input id="query" placeholder="Найти эпизод или мысль…" maxlength="500"><button class="button secondary" type="submit">Найти</button></form><div id="memory-results" class="memory-results"><p class="empty">История остаётся здесь после перезапуска.</p></div></section>
+      <section class="panel"><div class="panel-heading"><h2>Дневник памяти</h2><span class="subtle">сводки и первоисточники</span></div><div id="summaries"><p class="empty">Сводки появятся по мере накопления истории.</p></div></section>
+    </section>
+    <aside>
+      <section class="panel chat-panel"><div class="panel-heading"><h2>Зайти в гости</h2><span class="subtle">разговор</span></div><p class="intro">Можно поговорить или предложить занятие. У персонажа остаются собственные дела.</p><div id="messages" class="messages" aria-live="polite"></div><form id="chat-form" class="chat-form"><label class="sr-only" for="message">Сообщение персонажу</label><textarea id="message" rows="2" maxlength="4000" placeholder="О чём сейчас думаешь?"></textarea><button id="send" class="button primary" type="submit">Отправить <span>↑</span></button></form></section>
+      <section class="panel history-panel"><div class="panel-heading"><h2>Следы жизни</h2><span class="subtle">события</span></div><div id="events" class="events"></div><button id="older-events" type="button" class="button secondary older-events" hidden>Более ранние события ↓</button></section>
+      <div class="usage"><span>Оценка API за день</span><strong id="usage">—</strong><span id="usage-detail"></span><span id="budget-detail"></span><span id="cost-note">Консервативная локальная оценка, не точный счёт провайдера.</span><span id="services">Проверяем внешние подключения…</span></div>
+    </aside>
+  </main>
+  <footer>СРЕДА <span>Характер → намерение → действие → память</span><a href="/api/export" download>Экспорт истории · JSONL ↗</a><span id="updated">—</span></footer>
+</div>
+<dialog id="source-dialog" aria-labelledby="dialog-title"><div class="dialog-heading"><h2 id="dialog-title">Источник</h2><button id="close-dialog" class="button secondary" type="button" aria-label="Закрыть источник">Закрыть ×</button></div><div id="dialog-body"></div></dialog>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+data/
+backups/
+.env
+.env.*
+!.env.example
+.secrets/
+preview*.jpg
+output/
+.mypy_cache/
+*.db
+*.sqlite*
+*.tar.gz
+*.tar.gz.sha256
