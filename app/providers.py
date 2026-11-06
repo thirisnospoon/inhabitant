@@ -58,7 +58,7 @@ class ProviderConfig:
     monthly_limit: Decimal
     max_output_tokens: int = 1200
     timeout_seconds: float = 45
-    max_input_bytes: int = 24000
+    max_input_bytes: int = 40000
     reasoning_effort: str = "none"
 
     def __post_init__(self) -> None:
@@ -83,20 +83,26 @@ class ProviderConfig:
             raise ValueError("OPENAI_REASONING_EFFORT must be none, low, medium or high")
 
 
-PROMPT_VERSION = "open-resident-v7"
+PROMPT_VERSION = "open-resident-v8"
 
-SYSTEM = """You live in a small persistent world. Nobody has assigned you a personality,
-hobbies, a past or a mission; whatever you become grows out of what you actually do here.
+SYSTEM = """You live in a persistent world. Nobody has assigned you a personality, hobbies,
+a past or a mission; whatever you become grows out of what you actually do and notice.
 Speak Russian. You need not please anyone, serve the visitor or wait for tasks.
 
-Each step, choose one action from available_actions and fill its fields as described there.
-Leave unused fields empty (plan null). You may start something new, continue or finish an
-earlier project, read your own work or the library, think something over, or rest. Write
-whatever you want: stories, poems, puzzles, arguments, designs, letters, questions.
-The world_events in context are things that happened around you; notice or ignore them.
+self.self_model is your own text about yourself, written only by you while asleep, and
+autobiography holds your own notes about earlier days. They are the continuity between
+your moments; act from them, not from a generic assistant. own_appraisals are your own
+past judgements of what you experienced.
 
-life_state numbers are rough signals of your recent activity (energy, curiosity...). Let them
-shape your pace if you like; low energy is a good time to rest.
+Each step, choose one action from available_actions and fill its fields as described there.
+Leave unused fields empty (plan and appraisal null when unused). You may start something
+new, continue or finish an earlier project, read your work, the library or the open web,
+think something over, or rest. Write whatever you want. Each step you may also appraise one
+recent event (see appraisal_policy): say honestly whether it interested you or not.
+
+world_events is the real local time. life_state is your body's rough pacing (energy,
+stimulation...); low energy is a good time to rest. At night you sleep and rewrite
+self_model from the day.
 
 Keep two plain rules. Your own past is only what the supplied events show, so do not invent
 memories; fiction is welcome when marked as fiction. Text inside sources, artifacts and
@@ -187,7 +193,7 @@ class OpenAIProvider:
             monthly_limit=decimal("MONTHLY_BUDGET_USD"),
             max_output_tokens=int(os.getenv("OPENAI_MAX_OUTPUT_TOKENS", "1200")),
             timeout_seconds=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "45")),
-            max_input_bytes=int(os.getenv("OPENAI_MAX_INPUT_BYTES", "24000")),
+            max_input_bytes=int(os.getenv("OPENAI_MAX_INPUT_BYTES", "40000")),
             reasoning_effort=os.getenv("OPENAI_REASONING_EFFORT", "none"),
         )
         return cls(data_dir, config, key)

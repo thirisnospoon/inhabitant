@@ -84,14 +84,17 @@ def recovered(state: LifeState | None, provider: str, timestamp: datetime) -> Li
     return result
 
 
+# Only bodily pacing is formulaic. Curiosity, satisfaction and valence follow the
+# character's own appraisals (app.selfhood.record_appraisal), not fixed rewards.
 DELTAS: dict[str, dict[str, float]] = {
-    "write": {"energy": -0.03, "focus": 0.04, "satisfaction": 0.04, "stimulation": 0.03},
-    "read": {"energy": -0.01, "curiosity": 0.03, "stimulation": 0.02},
+    "write": {"energy": -0.03, "focus": 0.04, "stimulation": 0.03},
+    "read": {"energy": -0.01, "stimulation": 0.02},
     "reflect": {"energy": -0.02, "focus": 0.02, "stimulation": -0.01},
-    "finish": {"satisfaction": 0.1, "valence": 0.04, "focus": -0.02},
+    "finish": {"focus": -0.02},
     "chat": {"social_drive": -0.03, "stimulation": 0.02},
-    "failure": {"frustration": 0.08, "valence": -0.03},
+    "failure": {"frustration": 0.08},
     "rest": {"focus": -0.03},
+    "sleep": {},
 }
 
 
@@ -110,6 +113,12 @@ def transition(
     for key, delta in deltas.items():
         lower = -1.0 if key == "valence" else 0.0
         result["signals"][key] = round(max(lower, min(1.0, result["signals"][key] + delta)), 6)
+    if kind == "sleep":
+        signals = result["signals"]
+        signals["energy"] = max(signals["energy"], 0.95)
+        signals["stimulation"] = min(signals["stimulation"], 0.1)
+        signals["focus"] = 0.5
+        signals["frustration"] = round(signals["frustration"] * 0.3, 6)
     result.update(
         {
             "source_operation_id": operation_id,

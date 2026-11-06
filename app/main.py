@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -47,6 +48,8 @@ class NetworkInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool
     allowed_hosts: list[str] = Field(max_length=32)
+    open_web: bool | None = None
+    daily_limit: int | None = Field(default=None, ge=1, le=100)
 
 
 class ResearchInput(BaseModel):
@@ -99,7 +102,26 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         legacy_provider="openai" if world_id == "resident" else None,
     )
     gateway = WebGateway(store)
-    engine = Engine(store, provider, fetcher=gateway, max_soft_failures=2)
+    from app import telegram
+
+    telegram_token = telegram.read_token(
+        Path(os.getenv("TELEGRAM_BOT_TOKEN_FILE", "/run/secrets/telegram_bot_token"))
+    )
+    telegram_allowed = telegram.allowed_ids(os.getenv("TELEGRAM_ALLOWED_USER_IDS", ""))
+    telegram_ready = bool(telegram_token and telegram_allowed and not missing)
+    engine = Engine(
+        store,
+        provider,
+        fetcher=gateway,
+        max_soft_failures=2,
+        sleep_enabled=True,
+        messaging_enabled=telegram_ready,
+    )
+    bridge = (
+        telegram.TelegramBridge(engine, telegram_token, telegram_allowed)
+        if telegram_ready and telegram_token
+        else None
+    )
     snapshots = DailySnapshots(
         settings.data_dir,
         settings.data_dir / "automatic-backups",
@@ -166,7 +188,11 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         task = asyncio.create_task(scheduler()) if schedule else None
+        if bridge is not None and schedule:
+            bridge.start()
         yield
+        if bridge is not None:
+            bridge.stop.set()
         if task:
             task.cancel()
             try:
@@ -176,7 +202,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         if hasattr(provider, "close"):
             provider.close()
 
-    application = FastAPI(title="Digital Life", version="0.7.0", lifespan=lifespan)
+    application = FastAPI(title="Digital Life", version="0.8.0", lifespan=lifespan)
     application.state.engine = engine
 
     @application.middleware("http")
@@ -256,6 +282,37 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
                 raise HTTPException(503, exc.public_message) from None
             logger.warning("Operation failed (%s)", type(exc).__name__)
             raise HTTPException(500, "Операция не завершена. Успех не записан.") from None
+
+    @application.get("/api/self")
+    def self_view():
+        with store.transaction() as db:
+            preferences = store.get(db, "preferences") or {}
+            return {
+                "self_model": store.get(db, "self_model"),
+                "self_model_history": (store.get(db, "self_model_history") or [])[-10:],
+                "autobiography": (store.get(db, "autobiography") or [])[-30:],
+                "appraisals": (store.get(db, "appraisals") or [])[-30:],
+                "preferences": sorted(
+                    (
+                        {
+                            "subject": key,
+                            "label": value["label"],
+                            "times": value["n"],
+                            "interest": round(value["interest"] / value["n"], 2),
+                            "pleasure": round(value["pleasure"] / value["n"], 2),
+                            "last_note": value.get("last_note", ""),
+                        }
+                        for key, value in preferences.items()
+                        if value.get("n")
+                    ),
+                    key=lambda item: -(item["interest"] + item["pleasure"]),
+                )[:40],
+                "last_sleep_night": store.get(db, "last_sleep_night"),
+                "telegram": {
+                    "enabled": bridge is not None,
+                    "linked": bool(store.get(db, "telegram_chats")),
+                },
+            }
 
     @application.get("/api/memory")
     def memory(q: str = Query(default="", max_length=500)):
@@ -367,7 +424,9 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
     @application.post("/api/network")
     def network_policy_update(payload: NetworkInput):
         try:
-            return gateway.set_policy(payload.enabled, payload.allowed_hosts)
+            return gateway.set_policy(
+                payload.enabled, payload.allowed_hosts, payload.open_web, payload.daily_limit
+            )
         except (NetworkDenied, InputRejected) as exc:
             raise HTTPException(422, str(exc)) from None
 

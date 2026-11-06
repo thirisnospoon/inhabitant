@@ -14,6 +14,16 @@ class ProviderUnavailable(RuntimeError):
     public_message = "Модель не выполнила запрос; автономия приостановлена."
 
 
+class Appraisal(BaseModel):
+    """The character's own judgement of something it just experienced."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    about_event_id: int = Field(gt=0)
+    interest: float = Field(ge=-1, le=1)
+    pleasure: float = Field(ge=-1, le=1)
+    note: str = Field(default="", max_length=300)
+
+
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     kind: Literal[
@@ -31,6 +41,8 @@ class Decision(BaseModel):
         "create_svg",
         "create_midi",
         "read_artifact",
+        "sleep",
+        "send_message",
     ]
     reason: str = Field(min_length=1, max_length=1000)
     text: str = Field(default="", max_length=10000)
@@ -46,6 +58,7 @@ class Decision(BaseModel):
     source_limit: int = Field(default=2000, ge=1, le=2000)
     source_url: str = Field(default="", max_length=2048)
     plan: ProjectPlan | None = None
+    appraisal: Appraisal | None = None
     knowledge_id: str = Field(default="", max_length=80, pattern=r"^[a-zA-Z0-9_-]*$")
     knowledge_version: int = Field(default=0, ge=0, le=2147483647)
     correction_reason: str = Field(default="", max_length=500)
@@ -54,6 +67,10 @@ class Decision(BaseModel):
 
     @model_validator(mode="after")
     def plan_matches_action(self) -> Self:
+        if self.kind == "send_message" and not self.text.strip():
+            raise ValueError("A message needs text")
+        if self.kind == "sleep" and not self.text.strip():
+            raise ValueError("Sleep needs a JSON object with self_model and day_note in text")
         if self.kind == "plan_project" and (not self.project_id or self.plan is None):
             raise ValueError("Planning needs an existing project ID and an explicit plan")
         if self.kind != "plan_project" and self.plan is not None:

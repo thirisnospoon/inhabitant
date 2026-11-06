@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app import projects as project_history
+from app import selfhood
+from app import telegram as messaging
 from app.artifacts import ArtifactRegistry
 from app.creative import MidiSpec, SvgSpec, ToolResult, render_midi, render_svg
 from app.domain import Decision, ModelProvider, ProviderUnavailable, SourceFetcher
@@ -16,6 +18,8 @@ from app.life import Clock, SystemClock, recovered, transition
 from app.network import NetworkDenied
 from app.storage import KNOWLEDGE_READ_BYTES, Store, artifact_spec_excerpt, bounded_context
 from app.world_events import world_events
+
+CONTEXT_BYTES = 20000
 
 
 class Engine:
@@ -26,7 +30,11 @@ class Engine:
         clock: Clock | None = None,
         fetcher: SourceFetcher | None = None,
         max_soft_failures: int = 0,
+        sleep_enabled: bool = False,
+        messaging_enabled: bool = False,
     ):
+        self.messaging_enabled = messaging_enabled
+        self.sleep_enabled = sleep_enabled
         # 0 keeps the strict circuit breaker: any failed attempt pauses autonomy.
         self.max_soft_failures = max_soft_failures
         self.store = store
@@ -61,6 +69,7 @@ class Engine:
 
         network = {
             "enabled": raw_policy.get("enabled") is True,
+            "open_web": raw_policy.get("open_web") is True,
             "allowed_hosts": [
                 host
                 for host in raw_policy.get("allowed_hosts", [])
@@ -151,7 +160,7 @@ class Engine:
             },
             "read": "Open a saved project, original source_event_ids, or search local memory.",
             "read_source": "Read a library source_id from source_offset, up to source_limit (<=2000) characters.",
-            "fetch_source": "Only when network.enabled is true: fetch an allowed public HTTPS source_url into the library.",
+            "fetch_source": "Only when network.enabled is true: fetch a public HTTPS source_url into the library. With network.open_web any public site is allowed, but only seed_urls, available_urls or links observed in fetched pages (follow links to wander the web).",
             "reflect": "Think over something that happened and write down the thought.",
             "finish": "Mark an existing active project complete, preserving its artifact.",
             "plan_project": "For an existing unfinished project, save an explicit bounded plan: goal, proposed steps, next_step, open_questions, status active/paused and pause_reason. A plan does not execute or complete its steps; a paused project must be resumed through a revised active plan before writing.",
@@ -164,7 +173,38 @@ class Engine:
             "rest": "Pause autonomous activity for 60..3600 seconds.",
             "candidate_order": "Listing order is not priority; candidates are optional opportunities.",
         }
-        return bounded_context(context)
+        context["appraisal_policy"] = selfhood.APPRAISAL_POLICY
+        provider = self.provider.name
+        with self.store.transaction() as db:
+            context.update(selfhood.self_context(self.store, db))
+            contact = (
+                messaging.outbound_state(self.store, db, self.clock.now(), provider)
+                if self.messaging_enabled
+                else None
+            )
+            night = (
+                selfhood.sleep_due(self.store, db, self.clock.now()) if self.sleep_enabled else None
+            )
+            if night is not None:
+                context["sleep"] = {
+                    "due": True,
+                    "night": night,
+                    "day_review": selfhood.day_review(self.store, db, provider),
+                }
+        if contact and contact["reachable"]:
+            context["contact"] = contact
+            if contact["can_write_first"]:
+                context["available_actions"]["send_message"] = (
+                    "Write first to the visitor in Telegram (text 1..3500 chars), the way a "
+                    "person does: only when you genuinely have something to share or ask, not "
+                    "to fill silence or report routine. They are your only contact; the "
+                    "conversation is in messages. Rare by nature; never required."
+                )
+        if night is not None:
+            # Night is not a menu choice: the only action is to sleep.
+            context["available_actions"] = {"sleep": selfhood.SLEEP_ACTION}
+            context["candidate_intentions"] = []
+        return bounded_context(context, limit=CONTEXT_BYTES)
 
     def _error(self, category: str, public_message: str | None = None) -> None:
         # A failure is a durable circuit breaker, not a reason to purchase the
@@ -202,6 +242,7 @@ class Engine:
         source_id = db.execute(
             "SELECT id FROM events WHERE operation_id=?", (operation_id,)
         ).fetchone()[0]
+        life_kind = "chat" if kind == "send_message" else kind
         state = transition(
             self.store.get(db, "life_state"),
             self.store.life_owner(self.provider.name),
@@ -213,7 +254,7 @@ class Engine:
                 else (
                     "reflect"
                     if kind in {"plan_project", "remember_knowledge", "revise_knowledge"}
-                    else kind
+                    else life_kind
                 )
             ),
             operation_id,
@@ -248,6 +289,14 @@ class Engine:
                 )
                 creative = None
                 artifact = None
+                sleep_input = None
+                night = context.get("sleep", {}).get("night")
+                if night and decision.kind != "sleep":
+                    raise ValueError("It is night: the only available action is sleep")
+                if decision.kind == "sleep":
+                    if not night:
+                        raise ValueError("Sleep happens at night")
+                    sleep_input = selfhood.SleepInput.model_validate_json(decision.text)
                 if decision.kind == "create_svg":
                     specification = SvgSpec.model_validate_json(decision.text)
                     creative = (render_svg(specification), specification)
@@ -322,6 +371,7 @@ class Engine:
                         knowledge,
                         creative,
                         artifact,
+                        sleep_input,
                     )
                 return True
             except ProviderUnavailable as exc:
@@ -368,9 +418,7 @@ class Engine:
                 created_at=self.clock.now().isoformat(),
             )
             self._save_life(db, "failure", operation_id)
-            self.store.set(
-                db, "wake_at", (self.clock.now() + timedelta(seconds=delay)).isoformat()
-            )
+            self.store.set(db, "wake_at", (self.clock.now() + timedelta(seconds=delay)).isoformat())
             return True
 
     def _apply(
@@ -384,6 +432,7 @@ class Engine:
         knowledge: dict | None = None,
         creative: tuple[ToolResult, SvgSpec | MidiSpec] | None = None,
         artifact: dict | None = None,
+        sleep_input: selfhood.SleepInput | None = None,
     ) -> None:
         operation = str(uuid4())
         provider = self.provider.name
@@ -638,9 +687,37 @@ class Engine:
                 "wake_at",
                 (self.clock.now() + timedelta(seconds=decision.rest_seconds)).isoformat(),
             )
+        elif decision.kind == "send_message":
+            if not self.messaging_enabled:
+                raise ValueError("Messaging is not available")
+            text = decision.text.strip()
+            if len(text) > 3500:
+                raise ValueError("Message is too long")
+            messaging.queue_outbound(self.store, db, text, self.clock.now(), provider)
+            db.execute(
+                "INSERT INTO messages(role,text,created_at,provider) VALUES (?,?,?,?)",
+                ("assistant", text, self.clock.now().isoformat(), provider),
+            )
+            self.store.tag(
+                db, "messages", db.execute("SELECT last_insert_rowid()").fetchone()[0], provider
+            )
+            activity, detail = "Пишет собеседнику", text
+            metadata = {"channel": "telegram", "epistemic": "conversation"}
+        elif decision.kind == "sleep":
+            if sleep_input is None:
+                raise ValueError("Sleep requires a validated self-model and day note")
+            important = [m["id"] for m in memories if m["id"] in decision.source_event_ids][:8]
+            activity, detail = "Спит", sleep_input.day_note
+            metadata = {
+                "night": context["sleep"]["night"],
+                "important_event_ids": important,
+                "epistemic": "own_reflection_on_day",
+            }
         else:
             raise ValueError("Unsupported world action; no result was recorded")
-        if decision.kind != "rest":
+        if decision.appraisal is not None:
+            metadata = {**metadata, "appraisal": decision.appraisal.model_dump()}
+        if decision.kind not in {"rest", "sleep"}:
             self.store.set(db, "wake_at", None)
         self.store.set(db, "soft_failure_streak", 0)
         self.store.event(
@@ -707,6 +784,20 @@ class Engine:
             operation + ":result",
             decision.rest_seconds,
         )
+        if decision.appraisal is not None:
+            selfhood.record_appraisal(
+                self.store, db, provider, decision.appraisal, self.clock.now()
+            )
+        if decision.kind == "sleep" and sleep_input is not None:
+            selfhood.apply_sleep(
+                self.store,
+                db,
+                provider,
+                sleep_input,
+                context["sleep"]["night"],
+                metadata["important_event_ids"],
+                self.clock.now(),
+            )
 
     def pause(self, paused: bool) -> None:
         with self.state_lock, self.store.transaction() as db:

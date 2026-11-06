@@ -15,7 +15,7 @@ def test_every_length_constraint_is_announced_to_model() -> None:
         for prop in schema["properties"].values()
         if "maxLength" in prop or "maxLength" in prop.get("items", {})
     )
-    assert len([k for k in limits if not k.startswith("plan.")]) == expected
+    assert len([k for k in limits if not k.startswith(("plan.", "appraisal."))]) == expected
 
 
 def test_decision_request_carries_limits() -> None:

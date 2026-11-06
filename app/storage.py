@@ -17,6 +17,7 @@ from app.knowledge import KnowledgeStore
 from app.knowledge import migrate as migrate_knowledge
 from app.library import validate_source
 from app.memory import extract_digest, period_end, period_expression
+from app.selfhood import remembered
 
 
 def now() -> str:
@@ -404,7 +405,7 @@ class Store:
             if provider is not None:
                 latest = db.execute(
                     "SELECT title FROM events WHERE " + self.scope("events", provider) + " AND "
-                    "kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact') ORDER BY id DESC LIMIT 1",
+                    "kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message') ORDER BY id DESC LIMIT 1",
                     parameters,
                 ).fetchone()
                 activity = latest[0] if latest else "Ожидание первого шага"
@@ -485,7 +486,7 @@ class Store:
             latest_activity = db.execute(
                 "SELECT title FROM events WHERE "
                 + self.scope("events", provider)
-                + " AND kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact') ORDER BY id DESC LIMIT 1",
+                + " AND kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message') ORDER BY id DESC LIMIT 1",
                 (self.scope_value(provider),),
             ).fetchone()
             context["current_activity"] = (
@@ -494,7 +495,7 @@ class Store:
             context["step"] = db.execute(
                 "SELECT count(*) FROM events WHERE "
                 + self.scope("events", provider)
-                + " AND kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact')",
+                + " AND kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message')",
                 (self.scope_value(provider),),
             ).fetchone()[0]
             for event in context["events"]:
@@ -539,7 +540,13 @@ class Store:
         seeds = [project["title"] for project in (active or context["projects"])[:2]]
         seeds.extend(interest["topic"] for interest in context["interests"][:3])
         retrieval_query = query or " ".join(seeds)
-        context["memory"] = self.search(retrieval_query, provider)[:5] if retrieval_query else []
+        with self.transaction() as db:
+            kept = self.get(db, "kept_memories")
+        context["memory"] = (
+            remembered(self.search(retrieval_query, provider), kept, datetime.now(UTC))[:5]
+            if retrieval_query
+            else []
+        )
         context["summaries"] = self.summaries(provider, limit=20, latest_only=True)
         context["library"] = self.sources(provider, for_model=True)[:8]
         context["source_excerpts"] = []

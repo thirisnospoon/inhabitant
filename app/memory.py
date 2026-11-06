@@ -52,6 +52,7 @@ def extract_digest(events: Any, start: str, period: str) -> dict[str, Any]:
             "rest",
             "reflect",
             "finish",
+            "sleep",
         }:
             observed.append(
                 {
@@ -74,6 +75,7 @@ def extract_digest(events: Any, start: str, period: str) -> dict[str, Any]:
         "rest": "отдых",
         "reflect": "гипотезы",
         "finish": "завершения",
+        "sleep": "сон",
         "chat": "ответы",
         "conversation": "сообщения",
         "intention": "намерения",

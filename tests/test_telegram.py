@@ -1,0 +1,127 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app import telegram
+from app.domain import Decision, FakeModelProvider
+from app.engine import Engine
+from app.network import NetworkDenied, checked_url
+from app.storage import Store
+
+OWNER = 33837822
+
+
+class Clock:
+    def __init__(self, at):
+        self.time = at
+
+    def now(self):
+        return self.time
+
+
+class Scripted(FakeModelProvider):
+    name = "independent-test"
+
+    def __init__(self, outcomes=()):
+        self.outcomes = list(outcomes)
+        self.contexts = []
+
+    def decide(self, context):
+        self.contexts.append(context)
+        return self.outcomes.pop(0)
+
+    def reply(self, text, context):
+        return "ответ на " + text
+
+
+class Transport:
+    def __init__(self, updates=()):
+        self.updates = list(updates)
+        self.sent = []
+
+    def __call__(self, method, payload, timeout):
+        if method == "getUpdates":
+            batch, self.updates = self.updates, []
+            return {"ok": True, "result": batch}
+        if method == "sendMessage":
+            self.sent.append((payload["chat_id"], payload["text"]))
+        return {"ok": True, "result": True}
+
+
+def update(uid, user_id, text, chat_type="private"):
+    return {
+        "update_id": uid,
+        "message": {
+            "from": {"id": user_id},
+            "chat": {"id": user_id, "type": chat_type},
+            "text": text,
+        },
+    }
+
+
+NOON = datetime(2026, 11, 6, 10, 0, tzinfo=UTC)  # 12:00 local
+
+
+def message(text="Смотри, что я нашёл"):
+    return Decision(kind="send_message", reason="хочу поделиться", text=text)
+
+
+def test_only_allowed_private_users_get_answers(tmp_path):
+    engine = Engine(Store(tmp_path), Scripted(), Clock(NOON), messaging_enabled=True)
+    transport = Transport(
+        [update(1, 555, "привет"), update(2, OWNER, "привет", "group"), update(3, OWNER, "привет")]
+    )
+    bridge = telegram.TelegramBridge(engine, "token", {OWNER}, transport=transport)
+    bridge.poll_once()
+    assert transport.sent == [(OWNER, "ответ на привет")]
+    with engine.store.transaction() as db:
+        assert engine.store.get(db, "telegram_offset") == 4
+        assert engine.store.get(db, "telegram_ignored") == 2
+
+
+def test_initiative_is_rare_and_waits_for_an_answer(tmp_path):
+    clock = Clock(NOON)
+    provider = Scripted([message("первое")])
+    engine = Engine(Store(tmp_path), provider, clock, messaging_enabled=True)
+    transport = Transport([update(1, OWNER, "/start")])
+    bridge = telegram.TelegramBridge(engine, "token", {OWNER}, transport=transport)
+    bridge.poll_once()
+    assert engine.step()
+    bridge.flush_outbox()
+    assert transport.sent[-1] == (OWNER, "первое")
+    clock.time += timedelta(hours=5)
+    context = engine.context()
+    assert context["contact"]["why_not"] == "your last message is still unanswered"
+    assert "send_message" not in context["available_actions"]
+    # The visitor answers; after the minimum gap writing first is possible again.
+    engine.chat("ответ")
+    assert "send_message" in engine.context()["available_actions"]
+
+
+def test_no_initiative_at_night_or_too_often(tmp_path):
+    engine = Engine(Store(tmp_path), Scripted([message()]), Clock(NOON), messaging_enabled=True)
+    with engine.store.transaction() as db:
+        engine.store.set(db, "telegram_chats", {str(OWNER): OWNER})
+    engine.clock.time = datetime(2026, 11, 6, 21, 0, tzinfo=UTC)  # 23:00 local
+    assert engine.context()["contact"]["why_not"] == "the visitor is probably asleep"
+    with pytest.raises(ValueError):
+        engine.step()
+
+
+def test_messaging_disabled_hides_contact(tmp_path):
+    engine = Engine(Store(tmp_path), Scripted(), Clock(NOON))
+    assert "contact" not in engine.context()
+
+
+def test_chunks_split_long_text():
+    parts = telegram.chunks("a" * 9000)
+    assert [len(p) for p in parts] == [4000, 4000, 1000]
+    assert telegram.allowed_ids("33837822, 1;x") == {33837822, 1}
+
+
+def test_open_web_accepts_any_public_host_but_not_private_ones():
+    assert checked_url("https://example.com/a", None)[1] == "example.com"
+    with pytest.raises(NetworkDenied):
+        checked_url("https://example.com/a", ["ru.wikipedia.org"])
+    with pytest.raises(NetworkDenied):
+        checked_url("https://printer.local/", None)

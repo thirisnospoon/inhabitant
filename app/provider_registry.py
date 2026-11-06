@@ -288,6 +288,8 @@ def string_length_limits(schema: dict[str, Any]) -> dict[str, str]:
     for name, definition in schema.get("$defs", {}).items():
         if name == "ProjectPlan":
             walk(definition, "plan.")
+        elif name == "Appraisal":
+            walk(definition, "appraisal.")
     return limits
 
 
@@ -309,9 +311,7 @@ def decision_request(
                 content=json.dumps(
                     {
                         "task": "Choose one autonomous action",
-                        "string_length_limits": string_length_limits(
-                            Decision.model_json_schema()
-                        ),
+                        "string_length_limits": string_length_limits(Decision.model_json_schema()),
                         "context": context,
                     },
                     ensure_ascii=False,

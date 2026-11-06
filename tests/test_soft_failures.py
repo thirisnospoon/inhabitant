@@ -97,7 +97,7 @@ def test_world_events_are_deterministic_and_in_context(tmp_path):
     assert first == world_events(now, "w", lib)
     assert first["season"] == "осень" and first["part_of_day"] == "день"
     engine = Engine(Store(tmp_path), Scripted([]), FakeClock())
-    assert "weather" in engine.context()["world_events"]
+    assert "part_of_day" in engine.context()["world_events"]
 
 
 def test_denied_fetch_is_soft(tmp_path):

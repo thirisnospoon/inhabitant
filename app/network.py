@@ -35,15 +35,19 @@ _DNS_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="public-dns")
 _DNS_SLOTS = threading.BoundedSemaphore(2)
 
 
-
 def _title_from_path(url: str, host: str) -> str:
     """Readable fallback for title-less pages such as MediaWiki ?action=render."""
     segment = unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]).replace("_", " ")
     segment = "".join(ch for ch in segment if ch.isprintable()).strip()
     return f"{segment} — {host}" if segment else host
 
+
 class NetworkDenied(RuntimeError):
     pass
+
+
+def hosts(policy: dict[str, Any]) -> list[str] | None:
+    return None if policy.get("open_web") else policy["allowed_hosts"]
 
 
 def bounded_dns(host: str, timeout: float) -> list[str]:
@@ -68,6 +72,9 @@ def bounded_dns(host: str, timeout: float) -> list[str]:
 class NetworkPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool = False
+    # open_web: any public HTTPS host (DNS pinning, robots.txt and the known-link
+    # rule still apply); allowed_hosts then only seeds the starting pages.
+    open_web: bool = False
     allowed_hosts: list[str] = Field(default_factory=lambda: DEFAULT_HOSTS.copy(), max_length=32)
     daily_limit: int = Field(default=20, ge=1, le=100)
     max_bytes: int = Field(default=250000, ge=1024, le=1000000)
@@ -98,7 +105,8 @@ def host_name(value: str) -> str:
     return value
 
 
-def checked_url(url: str, allowed_hosts: list[str]) -> tuple[str, str]:
+def checked_url(url: str, allowed_hosts: list[str] | None) -> tuple[str, str]:
+    """allowed_hosts=None means any public host (open web mode)."""
     reject_credentials(url)
     if len(url) > 2048 or any(ord(c) < 32 for c in url) or "\\" in url:
         raise NetworkDenied("Некорректный URL.")
@@ -110,7 +118,7 @@ def checked_url(url: str, allowed_hosts: list[str]) -> tuple[str, str]:
         raise NetworkDenied("Некорректный URL.") from None
     if parts.scheme != "https" or port not in (None, 443) or parts.username or parts.password:
         raise NetworkDenied("Разрешено только публичное HTTPS-чтение без учётных данных.")
-    if host not in allowed_hosts:
+    if allowed_hosts is not None and host not in allowed_hosts:
         raise NetworkDenied("Сайт отсутствует в разрешённом списке.")
     sensitive = {
         "token",
@@ -271,11 +279,19 @@ class WebGateway:
             known = self.store.get(db, "network_known_urls") or []
             policy["seed_urls"] = [f"https://{host}/" for host in policy["allowed_hosts"]]
             policy["available_urls"] = [
-                item for item in known if urlsplit(item["url"]).hostname in policy["allowed_hosts"]
+                item
+                for item in known
+                if policy["open_web"] or urlsplit(item["url"]).hostname in policy["allowed_hosts"]
             ][-20:]
         return policy
 
-    def set_policy(self, enabled: bool, allowed_hosts: list[str]) -> dict[str, Any]:
+    def set_policy(
+        self,
+        enabled: bool,
+        allowed_hosts: list[str],
+        open_web: bool | None = None,
+        daily_limit: int | None = None,
+    ) -> dict[str, Any]:
         previous = self.policy()
         previous.pop("fetches_today", None)
         previous.pop("seed_urls", None)
@@ -285,6 +301,8 @@ class WebGateway:
                 **previous,
                 "enabled": enabled,
                 "allowed_hosts": sorted({host_name(host) for host in allowed_hosts}),
+                **({} if open_web is None else {"open_web": open_web}),
+                **({} if daily_limit is None else {"daily_limit": daily_limit}),
             }
         )
         if policy.enabled and not policy.allowed_hosts:
@@ -315,7 +333,7 @@ class WebGateway:
             )
             if remaining <= 0:
                 raise NetworkDenied("Истёк общий срок публичного чтения.")
-            url, host = checked_url(url, policy["allowed_hosts"])
+            url, host = checked_url(url, hosts(policy))
             if host != initial_host:
                 raise NetworkDenied("Перенаправления между сайтами требуют отдельного запроса.")
             if allowed_path is not None and not allowed_path(url):
@@ -356,7 +374,7 @@ class WebGateway:
         if not policy["enabled"]:
             raise NetworkDenied("Чтение публичных сайтов выключено администратором.")
         policy["_deadline"] = time.monotonic() + policy["timeout_seconds"]
-        url, host = checked_url(url, policy["allowed_hosts"])
+        url, host = checked_url(url, hosts(policy))
         if not user_requested and url not in policy["seed_urls"]:
             with self.store.transaction() as db:
                 known = self.store.get(db, "network_known_urls") or []
@@ -436,7 +454,7 @@ class WebGateway:
             links = []
             for link in parser.links:
                 try:
-                    normalized, _ = checked_url(link["url"], policy["allowed_hosts"])
+                    normalized, _ = checked_url(link["url"], hosts(policy))
                     links.append({**link, "url": normalized})
                 except NetworkDenied:
                     continue
