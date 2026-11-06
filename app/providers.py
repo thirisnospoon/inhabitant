@@ -72,14 +72,15 @@ class ProviderConfig:
             raise ValueError("Input and output API rates must be positive")
         if any(not x.is_finite() or x <= 0 for x in limits):
             raise ValueError("Daily and monthly API limits must be positive")
-        if not 1 <= self.max_output_tokens <= 1200:
-            raise ValueError("OPENAI_MAX_OUTPUT_TOKENS must be within 1..1200")
+        # Reasoning tokens count against max_output_tokens, so reasoning needs headroom.
+        if not 1 <= self.max_output_tokens <= 32000:
+            raise ValueError("OPENAI_MAX_OUTPUT_TOKENS must be within 1..32000")
         if not 1 <= self.timeout_seconds <= 120:
             raise ValueError("OPENAI_TIMEOUT_SECONDS must be within 1..120")
         if not 1024 <= self.max_input_bytes <= 100000:
             raise ValueError("OPENAI_MAX_INPUT_BYTES must be within 1024..100000")
-        if self.reasoning_effort not in {"none", "low"}:
-            raise ValueError("OPENAI_REASONING_EFFORT must be none or low")
+        if self.reasoning_effort not in {"none", "low", "medium", "high"}:
+            raise ValueError("OPENAI_REASONING_EFFORT must be none, low, medium or high")
 
 
 PROMPT_VERSION = "open-resident-v7"

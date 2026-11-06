@@ -286,9 +286,9 @@ def test_close_releases_http_client(tmp_path):
         {"model": ""},
         {"input_rate": Decimal("NaN")},
         {"daily_limit": Decimal(0)},
-        {"max_output_tokens": 1201},
+        {"max_output_tokens": 32001},
         {"timeout_seconds": float("nan")},
-        {"reasoning_effort": "high"},
+        {"reasoning_effort": "extreme"},
     ],
 )
 def test_invalid_configuration_fails_before_network(changes):

@@ -491,8 +491,8 @@ class ModelRouter:
     def _limits(self, purpose: ModelPurpose) -> dict[str, Any]:
         caps = self._adapter(purpose).capabilities()
         return {
-            "max_output_tokens": min(1200, caps.max_output_tokens),
-            "deadline_seconds": min(45.0, caps.max_deadline_seconds),
+            "max_output_tokens": caps.max_output_tokens,
+            "deadline_seconds": caps.max_deadline_seconds,
         }
 
     def decide(self, context: dict[str, Any]) -> Decision:
