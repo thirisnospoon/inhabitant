@@ -405,7 +405,7 @@ class Store:
             if provider is not None:
                 latest = db.execute(
                     "SELECT title FROM events WHERE " + self.scope("events", provider) + " AND "
-                    "kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message') ORDER BY id DESC LIMIT 1",
+                    "kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message','search_web') ORDER BY id DESC LIMIT 1",
                     parameters,
                 ).fetchone()
                 activity = latest[0] if latest else "Ожидание первого шага"
@@ -486,7 +486,7 @@ class Store:
             latest_activity = db.execute(
                 "SELECT title FROM events WHERE "
                 + self.scope("events", provider)
-                + " AND kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message') ORDER BY id DESC LIMIT 1",
+                + " AND kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message','search_web') ORDER BY id DESC LIMIT 1",
                 (self.scope_value(provider),),
             ).fetchone()
             context["current_activity"] = (
@@ -495,7 +495,7 @@ class Store:
             context["step"] = db.execute(
                 "SELECT count(*) FROM events WHERE "
                 + self.scope("events", provider)
-                + " AND kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message')",
+                + " AND kind IN ('write','read','read_source','fetch_source','rest','reflect','finish','plan_project','remember_knowledge','revise_knowledge','read_knowledge','create_svg','create_midi','read_artifact','sleep','send_message','search_web')",
                 (self.scope_value(provider),),
             ).fetchone()[0]
             for event in context["events"]:

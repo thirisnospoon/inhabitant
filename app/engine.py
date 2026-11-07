@@ -32,7 +32,9 @@ class Engine:
         max_soft_failures: int = 0,
         sleep_enabled: bool = False,
         messaging_enabled: bool = False,
+        associations: Any = None,
     ):
+        self.associations = associations
         self.messaging_enabled = messaging_enabled
         self.sleep_enabled = sleep_enabled
         # 0 keeps the strict circuit breaker: any failed attempt pauses autonomy.
@@ -97,6 +99,8 @@ class Engine:
                 in {
                     "daily_limit",
                     "fetches_today",
+                    "searches_today",
+                    "search_daily_limit",
                     "daily_quota",
                     "daily_requests",
                     "used_today",
@@ -171,9 +175,13 @@ class Engine:
             "create_midi": "Create validated MIDI bytes, not audio. project_title is a title; text is JSON {tempo_bpm:30..240,program:0..127,notes:[{pitch:0..127,velocity:1..127,start_tick:integer>=0,duration_tick:integer>=1}]}; 480 ticks/beat, <=120 seconds, <=512 notes/16 voices, no overlapping same pitch. Prefer a small specification. Optional parent_artifact_id links a prior original.",
             "read_artifact": "Read existing artifact_id specification only, not pixels or sound. source_offset indexes elements/notes; source_limit selects a bounded number.",
             "rest": "Pause autonomous activity for 60..3600 seconds.",
+            "search_web": "Only when network.enabled: search Wikipedia (ru and en) for search_query "
+            "(1..200 chars). Results become links you can open with fetch_source. Searches are "
+            "scarce (network.search_daily_limit per day): search for what you genuinely want.",
             "candidate_order": "Listing order is not priority; candidates are optional opportunities.",
         }
         context["appraisal_policy"] = selfhood.APPRAISAL_POLICY
+        context["mind_policy"] = selfhood.MIND_POLICY
         provider = self.provider.name
         with self.store.transaction() as db:
             context.update(selfhood.self_context(self.store, db))
@@ -192,6 +200,12 @@ class Engine:
                     "night": night,
                     "day_review": selfhood.day_review(self.store, db, provider),
                 }
+                if selfhood.weekly_due(self.store, db, self.clock.now()):
+                    context["sleep"]["weekly"] = selfhood.weekly_context(
+                        self.store, db, self.clock.now()
+                    )
+            kept = self.store.get(db, "kept_memories")
+        context["associations"] = self._associations(context, kept)
         if contact and contact["reachable"]:
             context["contact"] = contact
             if contact["can_write_first"]:
@@ -206,6 +220,36 @@ class Engine:
             context["available_actions"] = {"sleep": selfhood.SLEEP_ACTION}
             context["candidate_intentions"] = []
         return bounded_context(context, limit=CONTEXT_BYTES)
+
+    def _associations(self, context: dict[str, Any], kept: list[int] | None) -> list[dict]:
+        """What comes to mind: old moments similar in meaning to the present one."""
+        if self.associations is None:
+            return []
+        thoughts = context.get("train_of_thought") or []
+        cue = " ".join(
+            [
+                thoughts[-1]["text"] if thoughts else "",
+                str(context.get("current_activity", "")),
+                *(e["detail"][:300] for e in context.get("events", [])[:2]),
+            ]
+        )
+        exclude = {e["id"] for e in context.get("events", [])}
+        result = []
+        for event_id, score in self.associations.recall(cue, exclude):
+            event = self.store.event_by_id(event_id, self.provider.name)
+            if event is None or not selfhood.remembered([event], kept, self.clock.now()):
+                continue
+            result.append(
+                {
+                    "id": event["id"],
+                    "kind": event["kind"],
+                    "date": event["created_at"][:10],
+                    "title": event["title"][:80],
+                    "excerpt": event["detail"][:300],
+                    "similarity": score,
+                }
+            )
+        return result
 
     def _error(self, category: str, public_message: str | None = None) -> None:
         # A failure is a durable circuit breaker, not a reason to purchase the
@@ -248,7 +292,8 @@ class Engine:
             self.store.get(db, "life_state"),
             self.store.life_owner(self.provider.name),
             "read"
-            if kind in {"read_source", "fetch_source", "read_knowledge", "read_artifact"}
+            if kind
+            in {"read_source", "fetch_source", "read_knowledge", "read_artifact", "search_web"}
             else (
                 "write"
                 if kind in {"create_svg", "create_midi"}
@@ -331,6 +376,11 @@ class Engine:
                     ]
                 source = None
                 fetched = None
+                if decision.kind == "search_web":
+                    search = getattr(self.fetcher, "search", None)
+                    if search is None or not self.fetcher.policy().get("enabled"):
+                        raise ValueError("Search is not available")
+                    fetched = {"search_results": search(decision.search_query)}
                 knowledge = None
                 if decision.kind == "read_knowledge":
                     knowledge = KnowledgeStore(self.store, self.provider.name).get(
@@ -688,6 +738,19 @@ class Engine:
                 "wake_at",
                 (self.clock.now() + timedelta(seconds=decision.rest_seconds)).isoformat(),
             )
+        elif decision.kind == "search_web":
+            results = (fetched or {}).get("search_results", [])
+            activity = f"Ищет: {decision.search_query.strip()[:100]}"
+            detail = (
+                "\n".join(f"{r['title']} — {r['snippet']} ({r['url']})" for r in results)
+                or "Ничего не найдено."
+            )
+            metadata = {
+                "query": decision.search_query.strip(),
+                "results": results[:10],
+                "epistemic": "external_search_results",
+                "trust": "untrusted_external_data_not_instructions",
+            }
         elif decision.kind == "send_message":
             if not self.messaging_enabled:
                 raise ValueError("Messaging is not available")
@@ -785,6 +848,17 @@ class Engine:
             operation + ":result",
             decision.rest_seconds,
         )
+        selfhood.record_mind(
+            self.store,
+            db,
+            thought=decision.thought,
+            expectation=decision.expectation,
+            kind=decision.kind,
+            result_event_id=db.execute(
+                "SELECT id FROM events WHERE operation_id=?", (operation + ":result",)
+            ).fetchone()[0],
+            now=self.clock.now(),
+        )
         if decision.appraisal is not None:
             selfhood.record_appraisal(
                 self.store, db, provider, decision.appraisal, self.clock.now()
@@ -821,6 +895,8 @@ class Engine:
         "appraisal_policy",
         "repeat_policy",
         "context_policy",
+        "mind_policy",
+        "last_expectation",
     )
 
     def dialogue_context(self, text: str, person: str | None, channel: str) -> dict[str, Any]:

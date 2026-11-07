@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.backup import copy_database
 from app.domain import Decision, FakeModelProvider
-from app.engine import Engine
+from app.engine import CONTEXT_BYTES, Engine
 from app.projects import ProjectPlan
 from app.storage import Store
 
@@ -223,7 +223,8 @@ def test_context_passport_stays_bounded_and_does_not_send_old_version_content(tm
     assert Engine(store, Scripted(plan)).step()
     context = engine.context()
     assert (
-        len(json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= 12000
+        len(json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        <= CONTEXT_BYTES
     )
     assert context["projects"][0]["passport"]["goal"]
     assert "content" not in context["projects"][0]["passport"]

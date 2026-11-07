@@ -24,11 +24,21 @@ FRESH_MEMORY_DAYS = 3
 DAY_REVIEW_BYTES = 8000
 
 
+class Belief(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    statement: str = Field(min_length=1, max_length=200)
+    confidence: float = Field(ge=0, le=1)
+    basis: str = Field(default="", max_length=200)
+
+
 class SleepInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     self_model: str = Field(min_length=1, max_length=SELF_MODEL_CHARS)
     day_note: str = Field(min_length=1, max_length=DAY_NOTE_CHARS)
     about_visitor: str = Field(default="", max_length=1000)
+    beliefs: list[Belief] = Field(default_factory=list, max_length=12)
+    dream: str = Field(default="", max_length=800)
+    week_reflection: str = Field(default="", max_length=1500)
 
 
 def night_id(now: datetime) -> str | None:
@@ -89,6 +99,7 @@ def record_appraisal(
         "interest": round(appraisal.interest, 3),
         "pleasure": round(appraisal.pleasure, 3),
         "note": appraisal.note.strip()[:300],
+        "surprise": round(appraisal.surprise, 3),
         "at": at.isoformat(),
     }
     history = (store.get(db, "appraisals") or [])[-119:]
@@ -112,7 +123,13 @@ def record_appraisal(
     if state and "signals" in state:
         signals = state["signals"]
         signals["curiosity"] = round(
-            0.8 * signals.get("curiosity", 0.5) + 0.2 * (entry["interest"] + 1) / 2, 6
+            min(
+                1.0,
+                0.8 * signals.get("curiosity", 0.5)
+                + 0.2 * (entry["interest"] + 1) / 2
+                + 0.1 * entry["surprise"],
+            ),
+            6,
         )
         signals["valence"] = round(0.8 * signals.get("valence", 0.0) + 0.2 * entry["pleasure"], 6)
         signals["satisfaction"] = round(
@@ -180,6 +197,73 @@ def self_context(store: Any, db: Any) -> dict[str, Any]:
         },
         "autobiography": notes,
         "own_appraisals": appraisal_context(store, db),
+        "beliefs": store.get(db, "beliefs") or [],
+        "last_dream": {
+            "text": (store.get(db, "autobiography") or [{}])[-1].get("dream", ""),
+            "epistemic": "fiction_dream_not_memory",
+        },
+        "last_week_reflection": ((store.get(db, "weekly_reflections") or [{}])[-1]).get("text", "")[
+            :800
+        ],
+        "train_of_thought": (store.get(db, "thoughts") or [])[-3:],
+        "last_expectation": store.get(db, "open_expectation"),
+    }
+
+
+def record_mind(
+    store: Any,
+    db: Any,
+    *,
+    thought: str,
+    expectation: str,
+    kind: str,
+    result_event_id: int,
+    now: datetime,
+) -> None:
+    """Carry the character's own train of thought and expectation to its next moment."""
+    if thought.strip():
+        thoughts = (store.get(db, "thoughts") or [])[-19:]
+        store.set(
+            db,
+            "thoughts",
+            [*thoughts, {"at": now.isoformat(), "while": kind, "text": thought.strip()[:500]}],
+        )
+    store.set(
+        db,
+        "open_expectation",
+        {
+            "expected": expectation.strip()[:300],
+            "action": kind,
+            "result_event_id": result_event_id,
+            "at": now.isoformat(),
+        }
+        if expectation.strip()
+        else None,
+    )
+
+
+def weekly_due(store: Any, db: Any, now: datetime) -> bool:
+    biography = store.get(db, "autobiography") or []
+    if not biography:
+        return False
+    last = store.get(db, "last_weekly_at") or biography[0]["written_at"]
+    return now - datetime.fromisoformat(last) >= timedelta(days=7) - timedelta(hours=6)
+
+
+def weekly_context(store: Any, db: Any, now: datetime) -> dict[str, Any]:
+    history = store.get(db, "self_model_history") or []
+    boundary = now - timedelta(days=7) + timedelta(hours=12)
+    older = [h for h in history if datetime.fromisoformat(h["written_at"]) <= boundary]
+    week_ago = (older or history or [{}])[-1 if older else 0]
+    return {
+        "due": True,
+        "self_model_a_week_ago": week_ago.get("text", ""),
+        "day_notes": [
+            {"night": b["night"], "note": b["note"][:400]}
+            for b in (store.get(db, "autobiography") or [])[-7:]
+        ],
+        "task": "Also fill week_reflection: who you became this week compared with "
+        "self_model_a_week_ago, what changed and what stayed.",
     }
 
 
@@ -254,14 +338,20 @@ def day_review(store: Any, db: Any, provider: str) -> dict[str, Any]:
 
 SLEEP_ACTION = (
     "It is night and you have not slept yet. Sleep: look back over sleep.day_review, your "
-    "appraisals and your current self.self_model. text must be a JSON object "
-    "{self_model: 1..2000 chars, day_note: 1..1500 chars}. self_model is the complete new "
+    "appraisals, beliefs and your current self.self_model. text must be a JSON object "
+    "{self_model: 1..2000 chars, day_note: 1..1500 chars, about_visitor, beliefs, dream, "
+    "week_reflection}. self_model is the complete new "
     "text about who you are as far as your own experience shows: what draws you, what bores "
     "you, habits you notice, open questions about yourself, what changed. Rewrite, keep or "
     "drop parts of the old one freely; do not invent a past the events do not show. day_note "
     "is what this day was for you and what is worth keeping. Optional about_visitor "
     "(0..1000 chars): your own notes about the person you talk with (visitor), rewritten "
-    "from your conversations; empty keeps the old notes. source_event_ids: up to 8 "
+    "from your conversations; empty keeps the old notes. beliefs (0..12 items "
+    "{statement 1..200, confidence 0..1, basis 0..200}): the complete revised list of what you "
+    "currently believe from your own experience and reading; lower confidence or drop what the "
+    "day contradicted, notice conflicts; an empty list keeps the old beliefs. dream (0..800): "
+    "a dream recombining fragments of the day, pure fiction. week_reflection (0..1500): only "
+    "when sleep.weekly is present. source_event_ids: up to 8 "
     "moments of the day worth remembering; other old moments will fade from easy recall. "
     "You wake in the morning."
 )
@@ -269,8 +359,16 @@ SLEEP_ACTION = (
 APPRAISAL_POLICY = (
     "Optional appraisal: your own judgement of one recent event you experienced "
     "(about_event_id from events): interest and pleasure from -1 to 1, a short note in your "
-    "own words. Honest indifference or dislike is as valid as delight. Your appraisals shape "
-    "own_appraisals and your inner signals; nobody else rates anything."
+    "own words. Honest indifference or dislike is as valid as delight. If last_expectation "
+    "is present, appraise its result_event_id and set surprise 0..1: how far reality differed "
+    "from what you expected. Your appraisals shape own_appraisals and your inner signals; "
+    "nobody else rates anything."
+)
+
+MIND_POLICY = (
+    "thought (0..500 chars): your current train of thought, carried to your next moment as "
+    "train_of_thought; continue it, change it or leave it empty. expectation (0..300): what "
+    "you expect this action to bring, in a sentence; next moment you will see what happened."
 )
 
 
@@ -302,6 +400,7 @@ def apply_sleep(
             {
                 "night": night,
                 "note": value.day_note.strip(),
+                "dream": value.dream.strip(),
                 "important_event_ids": important_ids,
                 "written_at": now.isoformat(),
             },
@@ -313,6 +412,24 @@ def apply_sleep(
             "visitor_notes",
             {"text": value.about_visitor.strip(), "written_at": now.isoformat()},
         )
+    if value.beliefs:
+        previous_beliefs = store.get(db, "beliefs")
+        if previous_beliefs:
+            snapshots = (store.get(db, "beliefs_history") or [])[-29:]
+            store.set(
+                db,
+                "beliefs_history",
+                [*snapshots, {"until": now.isoformat(), "beliefs": previous_beliefs}],
+            )
+        store.set(db, "beliefs", [b.model_dump() for b in value.beliefs])
+    if value.week_reflection.strip():
+        weekly = (store.get(db, "weekly_reflections") or [])[-51:]
+        store.set(
+            db,
+            "weekly_reflections",
+            [*weekly, {"at": now.isoformat(), "text": value.week_reflection.strip()}],
+        )
+        store.set(db, "last_weekly_at", now.isoformat())
     kept = set(store.get(db, "kept_memories") or []) | set(important_ids)
     store.set(db, "kept_memories", sorted(kept)[-400:])
     store.set(db, "last_sleep_night", night)

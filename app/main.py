@@ -106,6 +106,13 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
     gateway = WebGateway(store)
     from app import telegram
 
+    associations = None
+    key_file = Path(os.getenv("OPENAI_API_KEY_FILE", "/run/secrets/openai_api_key"))
+    if settings.provider == "openai" and not missing and key_file.is_file():
+        from app.embeddings import Associations
+
+        associations = Associations.openai(store, settings.provider, settings.data_dir, key_file)
+
     telegram_token = telegram.read_token(
         Path(os.getenv("TELEGRAM_BOT_TOKEN_FILE", "/run/secrets/telegram_bot_token"))
     )
@@ -119,6 +126,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         max_soft_failures=2,
         sleep_enabled=True,
         messaging_enabled=telegram_ready,
+        associations=associations,
     )
     bridge = (
         telegram.TelegramBridge(engine, telegram_token, telegram_allowed, owner=telegram_owner)
@@ -182,6 +190,8 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
                 executed = await asyncio.to_thread(engine.step)
                 if executed:
                     await asyncio.to_thread(maintain_memory)
+                    if associations is not None:
+                        await asyncio.to_thread(associations.index_new)
             except Exception as exc:  # noqa: BLE001 - scheduler boundary must survive all failed steps
                 # Never log an SDK/HTTP exception body, URL, key or prompt.
                 logger.warning(
@@ -205,7 +215,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         if hasattr(provider, "close"):
             provider.close()
 
-    application = FastAPI(title="Digital Life", version="0.8.0", lifespan=lifespan)
+    application = FastAPI(title="Digital Life", version="0.9.0", lifespan=lifespan)
     application.state.engine = engine
 
     @application.middleware("http")

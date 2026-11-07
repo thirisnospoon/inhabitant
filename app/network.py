@@ -1,7 +1,9 @@
 """Opt-in public HTTPS research with DNS pinning, host policy, and strict limits."""
 
+import html
 import http.client
 import ipaddress
+import json
 import re
 import socket
 import ssl
@@ -13,7 +15,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qsl, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -31,6 +33,8 @@ DEFAULT_HOSTS = [
     "docs.python.org",
     "developers.openai.com",
 ]
+SEARCH_DAILY_LIMIT = 10  # free Wikipedia search; kept small on purpose
+SEARCH_LANGUAGES = ("ru", "en")
 _DNS_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="public-dns")
 _DNS_SLOTS = threading.BoundedSemaphore(2)
 
@@ -276,6 +280,8 @@ class WebGateway:
             ).model_dump()
             day = datetime.now(UTC).date().isoformat()
             policy["fetches_today"] = self.store.get(db, "network_fetches:" + day) or 0
+            policy["searches_today"] = self.store.get(db, "network_searches:" + day) or 0
+            policy["search_daily_limit"] = SEARCH_DAILY_LIMIT
             known = self.store.get(db, "network_known_urls") or []
             policy["seed_urls"] = [f"https://{host}/" for host in policy["allowed_hosts"]]
             policy["available_urls"] = [
@@ -294,6 +300,8 @@ class WebGateway:
     ) -> dict[str, Any]:
         previous = self.policy()
         previous.pop("fetches_today", None)
+        previous.pop("searches_today", None)
+        previous.pop("search_daily_limit", None)
         previous.pop("seed_urls", None)
         previous.pop("available_urls", None)
         policy = NetworkPolicy.model_validate(
@@ -368,6 +376,71 @@ class WebGateway:
                 continue
             return url, result
         raise NetworkDenied("Превышен предел перенаправлений.")
+
+    def search(self, query: str) -> list[dict[str, Any]]:
+        """Free, small Wikipedia search; results become openable links."""
+        policy = self.policy()
+        if not policy["enabled"]:
+            raise NetworkDenied("Чтение публичных сайтов выключено администратором.")
+        query = " ".join(query.split())[:200]
+        if not query:
+            raise NetworkDenied("Пустой поисковый запрос.")
+        day = datetime.now(UTC).date().isoformat()
+        with self.store.transaction() as db:
+            used = self.store.get(db, "network_searches:" + day) or 0
+            if used >= SEARCH_DAILY_LIMIT:
+                raise NetworkDenied("Дневной лимит поиска исчерпан.")
+            self.store.set(db, "network_searches:" + day, used + 1)
+        results: list[dict[str, Any]] = []
+        for lang in SEARCH_LANGUAGES:
+            host = f"{lang}.wikipedia.org"
+            url = f"https://{host}/w/api.php?" + urlencode(
+                {
+                    "action": "query",
+                    "list": "search",
+                    "srsearch": query,
+                    "srlimit": 5,
+                    "srprop": "snippet",
+                    "format": "json",
+                }
+            )
+            scoped = {
+                **policy,
+                "open_web": False,
+                "allowed_hosts": [host],
+                "_deadline": time.monotonic() + policy["timeout_seconds"],
+            }
+            try:
+                _, response = self._get(url, scoped, 200000)
+            except NetworkDenied:
+                continue
+            if response["status"] != 200:
+                continue
+            try:
+                found = json.loads(response["body"].decode("utf-8"))["query"]["search"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            for item in found[:5]:
+                title = str(item.get("title", ""))[:150]
+                if not title:
+                    continue
+                snippet = html.unescape(re.sub(r"<[^>]+>", "", str(item.get("snippet", ""))))
+                results.append(
+                    {
+                        "title": title,
+                        "url": f"https://{host}/wiki/{quote(title.replace(' ', '_'))}?action=render",
+                        "snippet": snippet[:200],
+                        "lang": lang,
+                    }
+                )
+        with self.store.transaction() as db:
+            known = self.store.get(db, "network_known_urls") or []
+            newest = {
+                item["url"]: item
+                for item in [*known, *({"url": r["url"], "title": r["title"]} for r in results)]
+            }
+            self.store.set(db, "network_known_urls", list(newest.values())[-500:])
+        return results
 
     def fetch(self, url: str, *, user_requested: bool = False) -> dict[str, Any]:
         policy = self.policy()
