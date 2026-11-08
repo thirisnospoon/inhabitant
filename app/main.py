@@ -124,7 +124,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         provider,
         fetcher=gateway,
         max_soft_failures=2,
-        sleep_enabled=True,
+        sleep_enabled=os.getenv("CHARACTER_SLEEP", "1") == "1",
         messaging_enabled=telegram_ready,
         associations=associations,
     )

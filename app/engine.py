@@ -925,6 +925,12 @@ class Engine:
         with self.store.transaction() as db:
             context["visitor"] = selfhood.visitor_context(self.store, db, person)
         context["visitor"]["channel"] = channel
+        context["how_your_memory_works"] = (
+            "Every message is stored permanently. Recent ones are in messages; older ones "
+            "come back in memory when relevant. Each night you reread the day's conversation "
+            "and rewrite your own notes about the visitor (visitor.your_notes), so what they "
+            "tell you can stay with you."
+        )
         return context
 
     def chat(self, text: str, person: str | None = None, channel: str = "web") -> str:

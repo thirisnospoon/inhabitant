@@ -22,6 +22,7 @@ NIGHT_END_HOUR = 5
 WAKE_HOUR = 7
 FRESH_MEMORY_DAYS = 3
 DAY_REVIEW_BYTES = 5000
+CONVERSATION_BYTES = 3000
 
 
 class Belief(BaseModel):
@@ -325,7 +326,21 @@ def day_review(store: Any, db: Any, provider: str) -> dict[str, Any]:
         for e in store.get(db, "appraisals") or []
         if e["event_id"] > since
     ][-20:]
+    biography = store.get(db, "autobiography") or []
+    since_at = biography[-1]["written_at"] if biography else ""
+    conversation = [
+        f"{'visitor' if row[0] == 'user' else 'you'} {row[1][11:16]}: {row[2][:400]}"
+        for row in db.execute(
+            "SELECT role,created_at,text FROM messages WHERE "
+            + store.scope("messages", provider)
+            + " AND created_at>? ORDER BY id",
+            (store.scope_value(provider), since_at),
+        )
+    ]
+    while conversation and len("\n".join(conversation).encode()) > CONVERSATION_BYTES:
+        conversation.pop(0)
     review: dict[str, Any] = {
+        "conversation_today": conversation,
         "counts": counts,
         "events": entries,
         "appraisals": appraisals,

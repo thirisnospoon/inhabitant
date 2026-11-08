@@ -275,3 +275,27 @@ def test_saturated_mind_still_fits_day_and_night(tmp_path):
         assert size <= CONTEXT_BYTES
         assert context["self"]["self_model"]
     assert "sleep" in context
+
+
+def test_sleep_review_includes_todays_conversation(tmp_path):
+    clock = Clock(DAY)
+    provider = Scripted(
+        [
+            Decision(
+                kind="sleep",
+                reason="ночь",
+                text=json.dumps(
+                    {"self_model": "Я.", "day_note": "День.", "about_visitor": "Андрей любит горы."}
+                ),
+            )
+        ]
+    )
+    provider.reply = lambda text, context: "запомню"
+    engine = Engine(Store(tmp_path), provider, clock, sleep_enabled=True)
+    engine.chat("я люблю горы")
+    assert "how_your_memory_works" in engine.dialogue_context("x", None, "web")
+    clock.time = NIGHT
+    assert engine.step()
+    review = provider.contexts[0]["sleep"]["day_review"]["conversation_today"]
+    assert any("я люблю горы" in line for line in review)
+    assert engine.context()["visitor"]["your_notes"] == "Андрей любит горы."
