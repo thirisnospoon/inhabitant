@@ -19,7 +19,7 @@ from app.network import NetworkDenied
 from app.storage import KNOWLEDGE_READ_BYTES, Store, artifact_spec_excerpt, bounded_context
 from app.world_events import world_events
 
-CONTEXT_BYTES = 20000
+CONTEXT_BYTES = 30000
 
 
 class Engine:
@@ -125,6 +125,11 @@ class Engine:
         context["life_state"] = recovered(
             context.get("life_state"), self.store.life_owner(self.provider.name), self.clock.now()
         )
+        # The model needs the present signals, not a ledger of every recent delta.
+        context["life_state"]["changes"] = [
+            {"kind": change["kind"], "at": change["at"][11:16]}
+            for change in context["life_state"].get("changes", [])[-3:]
+        ]
         context["world_events"] = world_events(
             self.clock.now(), self.store.owner(self.provider.name), context.get("library")
         )
@@ -216,6 +221,9 @@ class Engine:
                     "conversation is in messages. Rare by nature; never required."
                 )
         if night is not None:
+            # Sleep looks back over the day; daytime cues only take room.
+            for key in ("last_expectation", "mind_policy", "last_dream", "associations"):
+                context.pop(key, None)
             # Night is not a menu choice: the only action is to sleep.
             context["available_actions"] = {"sleep": selfhood.SLEEP_ACTION}
             context["candidate_intentions"] = []
@@ -321,7 +329,16 @@ class Engine:
             return False
         try:
             with self.state_lock:
-                context = self.context()
+                try:
+                    context = self.context()
+                except ValueError:
+                    # Never fail silently every tick: record it, back off, then pause.
+                    with self.store.transaction() as db:
+                        if self.store.get(db, "paused"):
+                            return False
+                    if not self._soft_failure("context_unavailable"):
+                        self._error("context_unavailable")
+                    raise
                 if context["paused"]:
                     return False
                 wake_at = context.get("wake_at")

@@ -58,7 +58,7 @@ class ProviderConfig:
     monthly_limit: Decimal
     max_output_tokens: int = 1200
     timeout_seconds: float = 45
-    max_input_bytes: int = 40000
+    max_input_bytes: int = 48000
     reasoning_effort: str = "none"
 
     def __post_init__(self) -> None:
@@ -206,7 +206,7 @@ class OpenAIProvider:
             monthly_limit=decimal("MONTHLY_BUDGET_USD"),
             max_output_tokens=int(os.getenv("OPENAI_MAX_OUTPUT_TOKENS", "1200")),
             timeout_seconds=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "45")),
-            max_input_bytes=int(os.getenv("OPENAI_MAX_INPUT_BYTES", "40000")),
+            max_input_bytes=int(os.getenv("OPENAI_MAX_INPUT_BYTES", "48000")),
             reasoning_effort=os.getenv("OPENAI_REASONING_EFFORT", "none"),
         )
         return cls(data_dir, config, key)

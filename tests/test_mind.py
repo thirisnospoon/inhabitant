@@ -187,3 +187,91 @@ def test_search_action_records_results(tmp_path):
     assert engine.step()
     event = engine.context()["events"][0]
     assert event["kind"] == "search_web" and "Осьминоги" in event["detail"]
+
+
+def saturate(store):
+    long = "ж" * 2000
+    with store.transaction() as db:
+        store.set(db, "self_model", {"text": long, "version": 9, "written_at": DAY.isoformat()})
+        store.set(
+            db,
+            "autobiography",
+            [
+                {
+                    "night": f"2026-10-{i:02d}",
+                    "note": "н" * 1500,
+                    "dream": "с" * 800,
+                    "important_event_ids": [],
+                    "written_at": (DAY - timedelta(days=30 - i)).isoformat(),
+                }
+                for i in range(1, 30)
+            ],
+        )
+        store.set(
+            db,
+            "beliefs",
+            [{"statement": "у" * 200, "confidence": 0.5, "basis": "о" * 200} for _ in range(12)],
+        )
+        store.set(db, "weekly_reflections", [{"at": DAY.isoformat(), "text": "р" * 1500}])
+        store.set(db, "visitor_notes", {"text": "в" * 1000, "written_at": DAY.isoformat()})
+        store.set(
+            db,
+            "thoughts",
+            [{"at": DAY.isoformat(), "while": "write", "text": "м" * 500} for _ in range(20)],
+        )
+        store.set(
+            db,
+            "open_expectation",
+            {"expected": "е" * 300, "action": "write", "result_event_id": 1, "at": DAY.isoformat()},
+        )
+        store.set(
+            db,
+            "appraisals",
+            [
+                {
+                    "event_id": i,
+                    "subject": f"project:p{i}",
+                    "label": "л" * 80,
+                    "interest": 0.5,
+                    "pleasure": 0.5,
+                    "note": "з" * 300,
+                    "surprise": 0.2,
+                    "at": DAY.isoformat(),
+                }
+                for i in range(1, 120)
+            ],
+        )
+        store.set(
+            db,
+            "preferences",
+            {
+                f"project:p{i}": {
+                    "label": "л" * 80,
+                    "n": 3,
+                    "interest": 1.0,
+                    "pleasure": 1.0,
+                    "last_note": "з" * 300,
+                }
+                for i in range(300)
+            },
+        )
+
+
+def test_saturated_mind_still_fits_day_and_night(tmp_path):
+    from app.engine import CONTEXT_BYTES
+
+    clock = Clock(DAY)
+    provider = Scripted(
+        [write("п" * 9000)] + [write(f"запись {i} " + "т" * 5000) for i in range(30)]
+    )
+    engine = Engine(Store(tmp_path), provider, clock, sleep_enabled=True, messaging_enabled=True)
+    for _ in range(31):
+        assert engine.step()
+    saturate(engine.store)
+    for moment in (DAY, NIGHT):
+        clock.time = moment
+        context = engine.context()
+        size = len(json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode())
+        assert size <= CONTEXT_BYTES
+        assert context["self"]["self_model"]
+    assert "sleep" in context

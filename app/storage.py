@@ -92,6 +92,8 @@ def bounded_context(context: dict[str, Any], limit: int = 12000) -> dict[str, An
     context.setdefault("knowledge", [])
     context.setdefault("artifacts", [])
     context.setdefault("artifact_reads", [])
+    for optional in ("associations", "autobiography", "train_of_thought", "beliefs"):
+        context[optional] = context.get(optional) or []
     context["library"] = context["library"][:8]
     context.setdefault("summaries", [])
     for summary in context["summaries"]:
@@ -134,9 +136,15 @@ def bounded_context(context: dict[str, Any], limit: int = 12000) -> dict[str, An
             ("knowledge", 0),
             ("library", 0),
             ("interests", 0),
+            ("associations", 0),
+            ("autobiography", 1),
+            ("train_of_thought", 1),
+            ("beliefs", 3),
         ):
             if len(context[key]) > minimum:
-                context[key].pop(0 if key == "messages" else -1)
+                context[key].pop(
+                    0 if key in {"messages", "autobiography", "train_of_thought"} else -1
+                )
                 break
         else:
             # Fixed contracts bound the remaining records; this handles unusually long

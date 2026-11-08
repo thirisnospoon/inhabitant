@@ -21,7 +21,7 @@ NIGHT_START_HOUR = 23
 NIGHT_END_HOUR = 5
 WAKE_HOUR = 7
 FRESH_MEMORY_DAYS = 3
-DAY_REVIEW_BYTES = 8000
+DAY_REVIEW_BYTES = 5000
 
 
 class Belief(BaseModel):
@@ -149,11 +149,11 @@ def appraisal_context(store: Any, db: Any) -> dict[str, Any]:
         (
             {
                 "subject": key,
-                "label": value["label"],
+                "label": value["label"][:50],
                 "times": value["n"],
                 "mean_interest": round(value["interest"] / value["n"], 2),
                 "mean_pleasure": round(value["pleasure"] / value["n"], 2),
-                "last_note": value.get("last_note", "")[:160],
+                "last_note": value.get("last_note", "")[:80],
             }
             for key, value in preferences.items()
             if value.get("n")
@@ -162,12 +162,18 @@ def appraisal_context(store: Any, db: Any) -> dict[str, Any]:
     )
     return {
         "recent": [
-            {k: e[k] for k in ("event_id", "label", "interest", "pleasure", "note")}
-            for e in history[-5:]
+            {
+                "event_id": e["event_id"],
+                "label": e["label"][:50],
+                "interest": e["interest"],
+                "pleasure": e["pleasure"],
+                "note": e["note"][:150],
+            }
+            for e in history[-3:]
         ],
-        "drawn_to": list(reversed(ranked[-4:])) if ranked else [],
+        "drawn_to": list(reversed(ranked[-3:])) if ranked else [],
         "put_off_by": [
-            item for item in ranked[:3] if item["mean_interest"] < 0 or item["mean_pleasure"] < 0
+            item for item in ranked[:2] if item["mean_interest"] < 0 or item["mean_pleasure"] < 0
         ],
         "basis": "Only your own past appraisals; nobody else rated anything.",
     }
@@ -175,11 +181,11 @@ def appraisal_context(store: Any, db: Any) -> dict[str, Any]:
 
 def self_context(store: Any, db: Any) -> dict[str, Any]:
     model = store.get(db, "self_model") or {}
-    biography = (store.get(db, "autobiography") or [])[-5:]
+    biography = (store.get(db, "autobiography") or [])[-3:]
     notes = []
     for index, entry in enumerate(biography):
         latest = index == len(biography) - 1
-        note = entry["note"] if latest else entry["note"][:300]
+        note = entry["note"][:600] if latest else entry["note"][:200]
         notes.append(
             {
                 "night": entry["night"],
@@ -199,11 +205,11 @@ def self_context(store: Any, db: Any) -> dict[str, Any]:
         "own_appraisals": appraisal_context(store, db),
         "beliefs": store.get(db, "beliefs") or [],
         "last_dream": {
-            "text": (store.get(db, "autobiography") or [{}])[-1].get("dream", ""),
+            "text": (store.get(db, "autobiography") or [{}])[-1].get("dream", "")[:400],
             "epistemic": "fiction_dream_not_memory",
         },
         "last_week_reflection": ((store.get(db, "weekly_reflections") or [{}])[-1]).get("text", "")[
-            :800
+            :500
         ],
         "train_of_thought": (store.get(db, "thoughts") or [])[-3:],
         "last_expectation": store.get(db, "open_expectation"),
@@ -259,7 +265,7 @@ def weekly_context(store: Any, db: Any, now: datetime) -> dict[str, Any]:
         "due": True,
         "self_model_a_week_ago": week_ago.get("text", ""),
         "day_notes": [
-            {"night": b["night"], "note": b["note"][:400]}
+            {"night": b["night"], "note": b["note"][:200]}
             for b in (store.get(db, "autobiography") or [])[-7:]
         ],
         "task": "Also fill week_reflection: who you became this week compared with "
