@@ -47,6 +47,8 @@ class SleepInput(BaseModel):
     lessons: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(
         default_factory=list, max_length=8
     )
+    # Accepted here too: the moments worth keeping are often listed inside the night text.
+    source_event_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=8)
 
 
 def night_id(now: datetime) -> str | None:

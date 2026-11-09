@@ -355,3 +355,14 @@ def test_compressed_night_sleeps_now_and_wakes_at_once(tmp_path):
     assert get(engine.store, "autobiography")[-1]["night"] == "2026-11-06-ff1"
     assert get(engine.store, "wake_at") is None
     assert engine.step()  # awake right away, daytime actions again
+
+
+def test_sleep_accepts_important_moments_inside_its_text(tmp_path):
+    provider = Scripted([write("важное")])
+    engine = Engine(Store(tmp_path), provider, Clock(DAY), sleep_enabled=True)
+    assert engine.step()
+    target = last_event_id(engine.store, "write")
+    night = {"self_model": "Я.", "day_note": "День.", "source_event_ids": [target, 99999]}
+    provider.outcomes.append(Decision(kind="sleep", reason="сон", text=json.dumps(night)))
+    assert engine.sleep_now()
+    assert get(engine.store, "autobiography")[-1]["important_event_ids"] == [target]

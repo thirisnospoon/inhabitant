@@ -444,6 +444,13 @@ class Engine:
                     if not night:
                         raise ValueError("Sleep happens at night")
                     sleep_input = selfhood.SleepInput.model_validate_json(decision.text)
+                    if sleep_input.source_event_ids and not decision.source_event_ids:
+                        kept_ids = [
+                            event_id
+                            for event_id in dict.fromkeys(sleep_input.source_event_ids)
+                            if self.store.event_by_id(event_id, self.provider.name) is not None
+                        ]
+                        decision = decision.model_copy(update={"source_event_ids": kept_ids})
                 if decision.kind == "create_svg":
                     specification = SvgSpec.model_validate_json(decision.text)
                     creative = (render_svg(specification), specification)
