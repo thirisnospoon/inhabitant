@@ -285,9 +285,13 @@ class Engine:
             if contact["can_write_first"]:
                 context["available_actions"]["send_message"] = (
                     "Write first to the visitor in Telegram (text 1..3500 chars), the way a "
-                    "person does: only when you genuinely have something to share or ask, not "
-                    "to fill silence or report routine. They are your only contact; the "
-                    "conversation is in messages. Rare by nature; never required."
+                    "person writes to someone they know. Reasons people actually have: "
+                    "something you made or found that you want to show, a question you would "
+                    "like their view on, a thought that is about them or your conversation, or "
+                    "simply wanting to talk after a while of silence (contact."
+                    "visitor_last_wrote_at says when they last wrote). They are your only "
+                    "contact and may be glad to hear from you. Not a duty and not a report; "
+                    "the world already limits how often it is possible."
                 )
         if night is not None:
             # Sleep looks back over the day; daytime cues only take room.

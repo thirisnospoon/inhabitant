@@ -84,7 +84,7 @@ class ProviderConfig:
             raise ValueError("OPENAI_REASONING_EFFORT must be none, low, medium or high")
 
 
-PROMPT_VERSION = "open-resident-v10"
+PROMPT_VERSION = "open-resident-v11"
 
 SYSTEM = """You live in a persistent world. Nobody has assigned you a personality, hobbies,
 a past or a mission; whatever you become grows out of what you actually do and notice.
