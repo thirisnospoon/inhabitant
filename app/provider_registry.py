@@ -367,35 +367,66 @@ def cache_friendly(context: dict[str, Any]) -> dict[str, Any]:
     return {key: context[key] for key in (*head, *middle, *tail)}
 
 
-# The provider reuses cached prefixes at message boundaries, so the slow part of
-# the context travels as its own first message and the rest follows it.
-CHANGES_EACH_STEP = {"interests", "projects"}
+# The provider caches the instructions prefix across calls, but not a partly
+# matching user message. So the slow part of the context is appended to the
+# instructions. Only the resident's own records and fixed rules go there; any
+# text from outside (sources, web, fragments quoted from them) stays in the
+# user message, so it never gains the weight of instructions.
+STANDING_KEYS = (
+    "available_actions",
+    "appraisal_policy",
+    "mind_policy",
+    "repeat_policy",
+    "context_policy",
+    "how_your_memory_works",
+    "character",
+    "self",
+    "beliefs",
+    "open_questions",
+    "lessons",
+    "visitor",
+    "autobiography",
+    "last_dream",
+    "last_week_reflection",
+)
+STANDING_MARKER = (
+    "\n\nSTANDING CONTEXT (part of your context, kept here because it changes slowly: "
+    "your own records about yourself and the rules of this world; the rest of the context "
+    "is in the message):\n"
+)
 
 
 def split_context(context: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     ordered = cache_friendly(context)
-    slow = {
-        key: value
-        for key, value in ordered.items()
-        if key in STABLE_FIRST and key not in CHANGES_EACH_STEP
-    }
-    rest = {key: value for key, value in ordered.items() if key not in slow}
-    return slow, rest
+    standing = {key: ordered[key] for key in STANDING_KEYS if key in ordered}
+    rest = {key: value for key, value in ordered.items() if key not in standing}
+    return standing, rest
+
+
+def with_standing(system: str, standing: dict[str, Any], extra: dict[str, Any]) -> str:
+    return system + STANDING_MARKER + json.dumps({**extra, **standing}, ensure_ascii=False)
 
 
 def merged_payload(request: ModelRequest) -> dict[str, Any]:
-    """Join the split user messages back into one payload (fakes and tests)."""
+    """Join the standing part and the message back into one payload (fakes and tests)."""
     payload: dict[str, Any] = {}
     context: dict[str, Any] = {}
+    if STANDING_MARKER in request.system_instructions:
+        standing = json.loads(request.system_instructions.split(STANDING_MARKER, 1)[1])
+        if not isinstance(standing, dict):
+            raise TypeError
+        for key in ("task", "string_length_limits"):
+            if key in standing:
+                payload[key] = standing.pop(key)
+        context.update(standing)
     for message in request.messages:
         part = json.loads(message.content)
         if not isinstance(part, dict):
             raise TypeError
-        for key in ("context", "context_continued"):
-            value = part.pop(key, {})
-            if not isinstance(value, dict):
-                raise TypeError
-            context.update(value)
+        value = part.pop("context", {})
+        if not isinstance(value, dict):
+            raise TypeError
+        context.update(value)
         payload.update(part)
     payload["context"] = context
     return payload
@@ -410,26 +441,19 @@ def decision_request(
     deadline_seconds: float = 45.0,
     reasoning_effort: str | None = None,
 ) -> ModelRequest:
-    slow, rest = split_context(context)
+    standing, rest = split_context(context)
     return ModelRequest(
         purpose="decision",
-        system_instructions=system,
+        system_instructions=with_standing(
+            system,
+            standing,
+            {
+                "task": "Choose one autonomous action",
+                "string_length_limits": string_length_limits(Decision.model_json_schema()),
+            },
+        ),
         messages=(
-            ModelMessage(
-                role="user",
-                content=json.dumps(
-                    {
-                        "task": "Choose one autonomous action",
-                        "string_length_limits": string_length_limits(Decision.model_json_schema()),
-                        "context": slow,
-                    },
-                    ensure_ascii=False,
-                ),
-            ),
-            ModelMessage(
-                role="user",
-                content=json.dumps({"context_continued": rest}, ensure_ascii=False),
-            ),
+            ModelMessage(role="user", content=json.dumps({"context": rest}, ensure_ascii=False)),
         ),
         context_refs=context_refs(context),
         output_schema=Decision.model_json_schema(),
@@ -456,20 +480,14 @@ def dialogue_request(
     reasoning_effort: str | None = None,
     task: str = "Reply naturally to the visitor; you may disagree or decline. Do not claim an action was executed.",
 ) -> ModelRequest:
-    slow, rest = split_context(context)
+    standing, rest = split_context(context)
     return ModelRequest(
         purpose="dialogue",
-        system_instructions=system,
+        system_instructions=with_standing(system, standing, {"task": task}),
         messages=(
             ModelMessage(
                 role="user",
-                content=json.dumps({"task": task, "context": slow}, ensure_ascii=False),
-            ),
-            ModelMessage(
-                role="user",
-                content=json.dumps(
-                    {"context_continued": rest, "message": text}, ensure_ascii=False
-                ),
+                content=json.dumps({"context": rest, "message": text}, ensure_ascii=False),
             ),
         ),
         context_refs=context_refs(context),

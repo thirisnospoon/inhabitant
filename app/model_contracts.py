@@ -45,7 +45,7 @@ class ProposedToolCall(FrozenDTO):
 class ModelRequest(FrozenDTO):
     schema_version: Literal["1"] = "1"
     purpose: ModelPurpose
-    system_instructions: str = Field(max_length=20000)
+    system_instructions: str = Field(max_length=40000)
     messages: tuple[ModelMessage, ...] = Field(min_length=1, max_length=100)
     context_refs: tuple[ContextRef, ...] = Field(default=(), max_length=100)
     output_schema: dict[str, Any] | None = None
