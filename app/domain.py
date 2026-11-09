@@ -86,8 +86,9 @@ class Decision(BaseModel):
             raise ValueError("search_query belongs only to search_web")
         if self.kind == "write_letter" and (not self.text.strip() or self.open_after_days < 1):
             raise ValueError("A letter needs text and open_after_days of at least 1")
-        if self.kind != "write_letter" and self.open_after_days:
-            raise ValueError("open_after_days belongs only to write_letter")
+        if self.kind != "write_letter":
+            # Strict outputs fill every field; a stray number elsewhere means nothing.
+            self.open_after_days = 0
         if self.kind == "keep_fragment" and (not self.text.strip() or not self.source_event_ids):
             raise ValueError("A kept fragment needs its text and source_event_ids")
         if self.kind == "send_message" and not self.text.strip():

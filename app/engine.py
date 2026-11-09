@@ -7,6 +7,8 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from app import mind, selfhood
 from app import projects as project_history
 from app import telegram as messaging
@@ -20,6 +22,19 @@ from app.storage import KNOWLEDGE_READ_BYTES, Store, artifact_spec_excerpt, boun
 from app.world_events import world_events
 
 CONTEXT_BYTES = 34000
+
+
+def rejection_reason(exc: Exception) -> str:
+    """Why an attempt was refused, without echoing any model-written value."""
+    if isinstance(exc, ValidationError):
+        return "; ".join(
+            ".".join(str(part) for part in error["loc"]) + ":" + error["type"]
+            for error in exc.errors()[:4]
+        )[:300]
+    if isinstance(exc, NetworkDenied):
+        return "network_denied"
+    # Our own ValueError messages are fixed software text.
+    return str(exc)[:200]
 
 
 class Engine:
@@ -508,12 +523,12 @@ class Engine:
                 ):
                     self._error(exc.failure_code, exc.public_message)
                 raise
-            except (ValueError, NetworkDenied):
+            except (ValueError, NetworkDenied) as exc:
                 # The model chose something malformed or impossible (or a fetch the
                 # network policy refused) (bad JSON spec,
                 # missing reference, repeated text). Nothing was applied, so this is
                 # a failed attempt, not a reason to stop living.
-                if not self._soft_failure("decision_rejected"):
+                if not self._soft_failure("decision_rejected", rejection_reason(exc)):
                     self._error("step_failed")
                 raise
             except Exception:
@@ -524,7 +539,7 @@ class Engine:
 
     SOFT_FAILURE_BACKOFF_SECONDS = 300
 
-    def _soft_failure(self, category: str) -> bool:
+    def _soft_failure(self, category: str, reason: str = "") -> bool:
         """Record a rejected attempt and back off; False once the streak is too long."""
         with self.state_lock, self.store.transaction() as db:
             streak = int(self.store.get(db, "soft_failure_streak") or 0) + 1
@@ -541,7 +556,8 @@ class Engine:
                 f"Выбранное действие не прошло проверку и не применено; следующая попытка через {delay // 60} мин.",
                 operation_id,
                 self.provider.name,
-                {"epistemic": "attempt_failed", "code": category, "streak": streak},
+                {"epistemic": "attempt_failed", "code": category, "streak": streak}
+                | ({"reason": reason} if reason else {}),
                 created_at=self.clock.now().isoformat(),
             )
             self._save_life(db, "failure", operation_id)
