@@ -339,3 +339,19 @@ def test_daily_feed_items_are_short_and_openable(tmp_path):
     assert any(u["url"] == items[0]["url"] for u in gateway.policy()["available_urls"])
     engine = Engine(store, Scripted(), Clock(DAY))
     assert engine.context()["world_today"][0]["kind"] == "featured_article"
+
+
+def test_compressed_night_sleeps_now_and_wakes_at_once(tmp_path):
+    night = {"self_model": "Я после сжатой ночи.", "day_note": "Короткий день."}
+    provider = Scripted(
+        [write("a"), Decision(kind="sleep", reason="сон", text=json.dumps(night)), write("b")]
+    )
+    engine = Engine(Store(tmp_path), provider, Clock(DAY), sleep_enabled=True)
+    assert engine.step()
+    assert engine.sleep_now()
+    assert "compressed" in provider.contexts[1]["sleep"]
+    context = engine.context()
+    assert "sleep" not in context and context["self"]["self_model"] == "Я после сжатой ночи."
+    assert get(engine.store, "autobiography")[-1]["night"] == "2026-11-06-ff1"
+    assert get(engine.store, "wake_at") is None
+    assert engine.step()  # awake right away, daytime actions again

@@ -52,6 +52,8 @@ class Engine:
         wandering_enabled: bool = False,
     ):
         self.wandering_enabled = wandering_enabled
+        # Set only by the owner's fast-forward: a compressed night happening now.
+        self.compressed_night: str | None = None
         self.associations = associations
         self.messaging_enabled = messaging_enabled
         self.sleep_enabled = sleep_enabled
@@ -253,12 +255,19 @@ class Engine:
             night = (
                 selfhood.sleep_due(self.store, db, self.clock.now()) if self.sleep_enabled else None
             )
+            if self.compressed_night is not None:
+                night = self.compressed_night
             if night is not None:
                 context["sleep"] = {
                     "due": True,
                     "night": night,
                     "day_review": selfhood.day_review(self.store, db, provider),
                 }
+                if self.compressed_night is not None:
+                    context["sleep"]["compressed"] = (
+                        "The owner is fast-forwarding time: this sleep stands for a whole night, "
+                        "and you wake right after it. The clock itself has not moved."
+                    )
                 if selfhood.weekly_due(self.store, db, self.clock.now()):
                     context["sleep"]["weekly"] = selfhood.weekly_context(
                         self.store, db, self.clock.now()
@@ -1004,6 +1013,29 @@ class Engine:
                 metadata["important_event_ids"],
                 self.clock.now(),
             )
+
+    def sleep_now(self) -> bool:
+        """Owner's fast-forward: a full night's sleep compressed into one step, now.
+
+        The clock stays real; the night is recorded as compressed and the real
+        night still comes. After it the resident is awake at once.
+        """
+        if not self.sleep_enabled:
+            return False
+        local_day = self.clock.now().astimezone(selfhood.LOCAL).date().isoformat()
+        with self.state_lock, self.store.transaction() as db:
+            count = int(self.store.get(db, "compressed_nights") or 0) + 1
+            self.store.set(db, "wake_at", None)
+        self.compressed_night = f"{local_day}-ff{count}"
+        try:
+            slept = self.step()
+        finally:
+            self.compressed_night = None
+        if slept:
+            with self.state_lock, self.store.transaction() as db:
+                self.store.set(db, "compressed_nights", count)
+                self.store.set(db, "wake_at", None)
+        return slept
 
     def wander(self) -> bool:
         """During a long rest the mind drifts: one cheap free thought, rarely."""

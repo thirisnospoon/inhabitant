@@ -556,6 +556,14 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         engine.pause(payload.paused)
         return {"paused": payload.paused}
 
+    @application.post("/api/sleep-now")
+    def sleep_now():
+        """Owner's fast-forward: one compressed night of sleep, then awake."""
+        if missing:
+            raise HTTPException(503, "Сначала заполните настройки выбранной модели.")
+        slept = perform(engine.sleep_now)
+        return {"slept": slept}
+
     @application.post("/api/step")
     def step():
         if missing:
