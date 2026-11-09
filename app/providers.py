@@ -1,5 +1,6 @@
 """OpenAI adapter. Model output is untrusted; billing survives failed world steps."""
 
+import hashlib
 import json
 import logging
 import os
@@ -353,6 +354,20 @@ class OpenAIProvider:
                 }
             }
         wire = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        # Content-free fingerprints, to see which part of a request changed between calls.
+        logging.getLogger("app.cache").info(
+            "request %s parts %s",
+            request.purpose,
+            " ".join(
+                hashlib.sha1(json.dumps(part, ensure_ascii=False).encode()).hexdigest()[:8]
+                + f":{len(json.dumps(part, ensure_ascii=False))}"
+                for part in (
+                    request.system_instructions,
+                    payload.get("text"),
+                    *(message.content for message in request.messages),
+                )
+            ),
+        )
         if len(wire) > self.config.max_input_bytes:
             raise ProviderError("Context exceeds configured request size; no API call made")
         # Byte count deliberately overestimates ordinary text tokens; overhead includes
