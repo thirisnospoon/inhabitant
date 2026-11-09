@@ -367,6 +367,40 @@ def cache_friendly(context: dict[str, Any]) -> dict[str, Any]:
     return {key: context[key] for key in (*head, *middle, *tail)}
 
 
+# The provider reuses cached prefixes at message boundaries, so the slow part of
+# the context travels as its own first message and the rest follows it.
+CHANGES_EACH_STEP = {"interests", "projects"}
+
+
+def split_context(context: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    ordered = cache_friendly(context)
+    slow = {
+        key: value
+        for key, value in ordered.items()
+        if key in STABLE_FIRST and key not in CHANGES_EACH_STEP
+    }
+    rest = {key: value for key, value in ordered.items() if key not in slow}
+    return slow, rest
+
+
+def merged_payload(request: ModelRequest) -> dict[str, Any]:
+    """Join the split user messages back into one payload (fakes and tests)."""
+    payload: dict[str, Any] = {}
+    context: dict[str, Any] = {}
+    for message in request.messages:
+        part = json.loads(message.content)
+        if not isinstance(part, dict):
+            raise TypeError
+        for key in ("context", "context_continued"):
+            value = part.pop(key, {})
+            if not isinstance(value, dict):
+                raise TypeError
+            context.update(value)
+        payload.update(part)
+    payload["context"] = context
+    return payload
+
+
 def decision_request(
     context: dict[str, Any],
     system: str,
@@ -376,6 +410,7 @@ def decision_request(
     deadline_seconds: float = 45.0,
     reasoning_effort: str | None = None,
 ) -> ModelRequest:
+    slow, rest = split_context(context)
     return ModelRequest(
         purpose="decision",
         system_instructions=system,
@@ -386,10 +421,14 @@ def decision_request(
                     {
                         "task": "Choose one autonomous action",
                         "string_length_limits": string_length_limits(Decision.model_json_schema()),
-                        "context": cache_friendly(context),
+                        "context": slow,
                     },
                     ensure_ascii=False,
                 ),
+            ),
+            ModelMessage(
+                role="user",
+                content=json.dumps({"context_continued": rest}, ensure_ascii=False),
             ),
         ),
         context_refs=context_refs(context),
@@ -417,19 +456,19 @@ def dialogue_request(
     reasoning_effort: str | None = None,
     task: str = "Reply naturally to the visitor; you may disagree or decline. Do not claim an action was executed.",
 ) -> ModelRequest:
+    slow, rest = split_context(context)
     return ModelRequest(
         purpose="dialogue",
         system_instructions=system,
         messages=(
             ModelMessage(
                 role="user",
+                content=json.dumps({"task": task, "context": slow}, ensure_ascii=False),
+            ),
+            ModelMessage(
+                role="user",
                 content=json.dumps(
-                    {
-                        "task": task,
-                        "context": cache_friendly(context),
-                        "message": text,
-                    },
-                    ensure_ascii=False,
+                    {"context_continued": rest, "message": text}, ensure_ascii=False
                 ),
             ),
         ),
@@ -655,9 +694,7 @@ class FakeModelAdapter:
         validate_request(request, self.capabilities())
         started = time.perf_counter()
         try:
-            payload = json.loads(request.messages[-1].content)
-            if not isinstance(payload, dict):
-                raise TypeError
+            payload = merged_payload(request)
             context = payload.get("context", {})
             if not isinstance(context, dict):
                 raise TypeError

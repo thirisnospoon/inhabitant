@@ -32,7 +32,8 @@ def rejection_reason(exc: Exception) -> str:
             for error in exc.errors()[:4]
         )[:300]
     if isinstance(exc, NetworkDenied):
-        return "network_denied"
+        # Gateway messages are fixed texts and never contain the URL.
+        return "network_denied: " + str(exc)[:150]
     # Our own ValueError messages are fixed software text.
     return str(exc)[:200]
 

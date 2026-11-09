@@ -76,6 +76,6 @@ def test_live_api_creates_artifact_and_charges_failed_model_output(tmp_path, mon
         assert after["usage"]["settled_requests"] == 2
         assert Decimal(after["usage"]["cost_usd"]) > Decimal(before["usage"]["cost_usd"])
         assert client.post("/api/chat", json={"text": "Что ты создаёшь?"}).status_code == 200
-        context = json.loads(calls[2]["input"][0]["content"])["context"]
+        context = json.loads(calls[2]["input"][1]["content"])["context_continued"]
         assert context["projects"][0]["content"] == "Проверяемый результат"
         assert all(payload["store"] is False for payload in calls)
