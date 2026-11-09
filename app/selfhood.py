@@ -8,10 +8,11 @@ fades from easy recall (originals are never deleted).
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import mind
 from app.domain import Appraisal
 from app.world_events import LOCAL
 
@@ -40,6 +41,12 @@ class SleepInput(BaseModel):
     beliefs: list[Belief] = Field(default_factory=list, max_length=12)
     dream: str = Field(default="", max_length=800)
     week_reflection: str = Field(default="", max_length=1500)
+    open_questions: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(
+        default_factory=list, max_length=8
+    )
+    lessons: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(
+        default_factory=list, max_length=8
+    )
 
 
 def night_id(now: datetime) -> str | None:
@@ -103,8 +110,9 @@ def record_appraisal(
         "surprise": round(appraisal.surprise, 3),
         "at": at.isoformat(),
     }
-    history = (store.get(db, "appraisals") or [])[-119:]
+    history = (store.get(db, "appraisals") or [])[-399:]
     store.set(db, "appraisals", [*history, entry])
+    mind.note_salience(store, db, entry)
     preferences = store.get(db, "preferences") or {}
     item = preferences.get(subject) or {"label": label, "n": 0, "interest": 0.0, "pleasure": 0.0}
     item["n"] += 1
@@ -205,6 +213,8 @@ def self_context(store: Any, db: Any) -> dict[str, Any]:
         "autobiography": notes,
         "own_appraisals": appraisal_context(store, db),
         "beliefs": store.get(db, "beliefs") or [],
+        "open_questions": store.get(db, "open_questions") or [],
+        "lessons": store.get(db, "lessons") or [],
         "last_dream": {
             "text": (store.get(db, "autobiography") or [{}])[-1].get("dream", "")[:400],
             "epistemic": "fiction_dream_not_memory",
@@ -375,7 +385,10 @@ SLEEP_ACTION = (
     "day contradicted, notice conflicts. If you have no beliefs yet, start the list with what "
     "your experience so far suggests; an empty list keeps the old beliefs. dream (0..800): "
     "a dream recombining fragments of the day, pure fiction. week_reflection (0..1500): only "
-    "when sleep.weekly is present. source_event_ids: up to 8 "
+    "when sleep.weekly is present (sleep.weekly.mirror holds plain counts about your week). "
+    "open_questions (0..8 items, each 1..160 chars): the questions you are living with "
+    "now; lessons (0..8, each 1..160): what experience has taught you so far; each is the "
+    "complete revised list, an empty list keeps the old one. source_event_ids: up to 8 "
     "moments of the day worth remembering; other old moments will fade from easy recall. "
     "You wake in the morning."
 )
@@ -454,6 +467,10 @@ def apply_sleep(
             [*weekly, {"at": now.isoformat(), "text": value.week_reflection.strip()}],
         )
         store.set(db, "last_weekly_at", now.isoformat())
+    if value.open_questions:
+        store.set(db, "open_questions", [q.strip() for q in value.open_questions])
+    if value.lessons:
+        store.set(db, "lessons", [item.strip() for item in value.lessons])
     kept = set(store.get(db, "kept_memories") or []) | set(important_ids)
     store.set(db, "kept_memories", sorted(kept)[-400:])
     store.set(db, "last_sleep_night", night)

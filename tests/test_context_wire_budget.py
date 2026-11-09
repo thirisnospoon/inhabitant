@@ -73,6 +73,6 @@ def test_full_context_and_current_action_schema_fit_existing_wire_limit(tmp_path
     )
     try:
         assert provider.decide(context).kind == "rest"
-        assert len(wire_sizes) == 1 and wire_sizes[0] <= 24000
+        assert len(wire_sizes) == 1 and wire_sizes[0] <= 30000
     finally:
         provider.close()

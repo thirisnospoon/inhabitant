@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
@@ -37,6 +37,50 @@ SEARCH_DAILY_LIMIT = 10  # free Wikipedia search; kept small on purpose
 SEARCH_LANGUAGES = ("ru", "en")
 _DNS_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="public-dns")
 _DNS_SLOTS = threading.BoundedSemaphore(2)
+
+
+FEED_LANG = "ru"
+FEED_TZ = timezone(timedelta(hours=2))
+
+
+def _wiki_url(title: str) -> str:
+    return f"https://{FEED_LANG}.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}?action=render"
+
+
+def feed_items(feed: dict[str, Any]) -> list[dict[str, Any]]:
+    """At most six short items: featured article, news, most read, on this day."""
+    items: list[dict[str, Any]] = []
+
+    def page(kind: str, data: Any, text: str = "") -> None:
+        if not isinstance(data, dict):
+            return
+        title = str((data.get("titles") or {}).get("normalized") or data.get("title") or "")
+        if not title:
+            return
+        summary = text or str(data.get("extract") or data.get("description") or "")
+        items.append(
+            {
+                "kind": kind,
+                "title": title[:80],
+                "text": html.unescape(re.sub(r"<[^>]+>", "", summary))[:160],
+                "url": _wiki_url(title),
+            }
+        )
+
+    page("featured_article", feed.get("tfa"))
+    for story in (feed.get("news") or [])[:3]:
+        if isinstance(story, dict) and story.get("links"):
+            page("news", story["links"][0], str(story.get("story", "")))
+    for article in ((feed.get("mostread") or {}).get("articles") or [])[:4]:
+        page("most_read", article)
+    for event in (feed.get("onthisday") or [])[:2]:
+        if isinstance(event, dict) and event.get("pages"):
+            page(
+                "on_this_day",
+                event["pages"][0],
+                f"{event.get('year', '')}: {event.get('text', '')}",
+            )
+    return items[:6]
 
 
 def _title_from_path(url: str, host: str) -> str:
@@ -441,6 +485,45 @@ class WebGateway:
             }
             self.store.set(db, "network_known_urls", list(newest.values())[-500:])
         return results
+
+    def refresh_daily_feed(self, now: datetime | None = None) -> bool:
+        """Once a day: a few of today's headlines from Wikipedia (free, one request)."""
+        policy = self.policy()
+        if not policy["enabled"]:
+            return False
+        now = now or datetime.now(UTC)
+        day = now.astimezone(FEED_TZ).date()
+        with self.store.transaction() as db:
+            current = self.store.get(db, "world_today") or {}
+            attempted = self.store.get(db, "world_today_attempt")
+            if current.get("date") == day.isoformat() or attempted == day.isoformat():
+                return False
+            self.store.set(db, "world_today_attempt", day.isoformat())
+        host = "api.wikimedia.org"
+        url = f"https://{host}/feed/v1/wikipedia/{FEED_LANG}/featured/{day:%Y/%m/%d}"
+        scoped = {
+            **policy,
+            "open_web": False,
+            "allowed_hosts": [host],
+            "_deadline": time.monotonic() + policy["timeout_seconds"],
+        }
+        _, response = self._get(url, scoped, 1_500_000)
+        if response["status"] != 200:
+            return False
+        try:
+            feed = json.loads(response["body"].decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return False
+        items = feed_items(feed)
+        with self.store.transaction() as db:
+            self.store.set(db, "world_today", {"date": day.isoformat(), "items": items})
+            known = self.store.get(db, "network_known_urls") or []
+            newest = {
+                item["url"]: item
+                for item in [*known, *({"url": i["url"], "title": i["title"]} for i in items)]
+            }
+            self.store.set(db, "network_known_urls", list(newest.values())[-500:])
+        return True
 
     def fetch(self, url: str, *, user_requested: bool = False) -> dict[str, Any]:
         policy = self.policy()

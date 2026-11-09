@@ -290,7 +290,81 @@ def string_length_limits(schema: dict[str, Any]) -> dict[str, str]:
             walk(definition, "plan.")
         elif name == "Appraisal":
             walk(definition, "appraisal.")
+        elif name == "DeskChange":
+            walk(definition, "desk.")
+        elif name == "MemoryNote":
+            walk(definition, "memory_note.")
     return limits
+
+
+# Prompt caching reuses an identical request prefix, so parts that change slowly
+# (policies, self-description, beliefs, library) come first and parts that change
+# every moment (events, signals, time) come last. The content is unchanged.
+STABLE_FIRST = (
+    "available_actions",
+    "appraisal_policy",
+    "mind_policy",
+    "repeat_policy",
+    "context_policy",
+    "how_your_memory_works",
+    "character",
+    "self",
+    "beliefs",
+    "open_questions",
+    "lessons",
+    "visitor",
+    "autobiography",
+    "last_dream",
+    "last_week_reflection",
+    "world_today",
+    "library",
+    "knowledge",
+    "artifacts",
+    "summaries",
+    "anthology",
+    "desk",
+    "interests",
+    "projects",
+)
+VOLATILE_LAST = (
+    "network",
+    "context_truncated",
+    "artifact_reads",
+    "own_appraisals",
+    "affect",
+    "time_sense",
+    "reading",
+    "old_work",
+    "letters",
+    "train_of_thought",
+    "last_expectation",
+    "reminders",
+    "associations",
+    "memory",
+    "source_excerpts",
+    "events",
+    "messages",
+    "life_state",
+    "world_events",
+    "candidate_intentions",
+    "contact",
+    "sleep",
+    "you_are",
+    "step",
+    "current_activity",
+    "paused",
+    "wake_at",
+    "now",
+)
+
+
+def cache_friendly(context: dict[str, Any]) -> dict[str, Any]:
+    """Same keys and values, reordered so the stable prefix is as long as possible."""
+    head = [key for key in STABLE_FIRST if key in context]
+    tail = [key for key in VOLATILE_LAST if key in context]
+    placed = set(head) | set(tail)
+    middle = sorted(key for key in context if key not in placed)
+    return {key: context[key] for key in (*head, *middle, *tail)}
 
 
 def decision_request(
@@ -312,7 +386,7 @@ def decision_request(
                     {
                         "task": "Choose one autonomous action",
                         "string_length_limits": string_length_limits(Decision.model_json_schema()),
-                        "context": context,
+                        "context": cache_friendly(context),
                     },
                     ensure_ascii=False,
                 ),
@@ -341,6 +415,7 @@ def dialogue_request(
     max_output_tokens: int = 1200,
     deadline_seconds: float = 45.0,
     reasoning_effort: str | None = None,
+    task: str = "Reply naturally to the visitor; you may disagree or decline. Do not claim an action was executed.",
 ) -> ModelRequest:
     return ModelRequest(
         purpose="dialogue",
@@ -350,9 +425,9 @@ def dialogue_request(
                 role="user",
                 content=json.dumps(
                     {
-                        "task": "Reply naturally to the visitor; you may disagree or decline. Do not claim an action was executed.",
+                        "task": task,
+                        "context": cache_friendly(context),
                         "message": text,
-                        "context": context,
                     },
                     ensure_ascii=False,
                 ),
@@ -504,6 +579,21 @@ class ModelRouter:
             )
         )
         return Decision.model_validate_json(result.text)
+
+    def muse(self, context: dict[str, Any]) -> str:
+        """One free thought while resting: small context, no schema, no action."""
+        from app.mind import WANDER_SYSTEM
+
+        return self.generate(
+            dialogue_request(
+                "",
+                context,
+                WANDER_SYSTEM,
+                self.prompt_version,
+                task="Let one thought come while you rest.",
+                **self._limits("dialogue"),
+            )
+        ).text
 
     def reply(self, text: str, context: dict[str, Any]) -> str:
         return self.generate(

@@ -127,6 +127,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         sleep_enabled=os.getenv("CHARACTER_SLEEP", "1") == "1",
         messaging_enabled=telegram_ready,
         associations=associations,
+        wandering_enabled=os.getenv("CHARACTER_WANDER", "1") == "1",
     )
     bridge = (
         telegram.TelegramBridge(engine, telegram_token, telegram_allowed, owner=telegram_owner)
@@ -187,7 +188,13 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
             if missing:
                 continue
             try:
+                await asyncio.to_thread(gateway.refresh_daily_feed)
+            except Exception as exc:  # noqa: BLE001 - the window outside is optional
+                logger.warning("Daily feed deferred (%s)", type(exc).__name__)
+            try:
                 executed = await asyncio.to_thread(engine.step)
+                if not executed:
+                    await asyncio.to_thread(engine.wander)
                 if executed:
                     await asyncio.to_thread(maintain_memory)
                     if associations is not None:
@@ -215,7 +222,7 @@ def create_app(data_dir: Path | None = None, schedule: bool = True) -> FastAPI:
         if hasattr(provider, "close"):
             provider.close()
 
-    application = FastAPI(title="Digital Life", version="0.9.0", lifespan=lifespan)
+    application = FastAPI(title="Digital Life", version="0.10.0", lifespan=lifespan)
     application.state.engine = engine
 
     @application.middleware("http")

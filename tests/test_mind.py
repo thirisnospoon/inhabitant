@@ -243,6 +243,63 @@ def saturate(store):
         )
         store.set(
             db,
+            "desk",
+            [{"note": "д" * 300, "since": DAY.isoformat()} for _ in range(5)],
+        )
+        store.set(
+            db,
+            "anthology",
+            [
+                {"text": f"{i}" + "а" * 1500, "why": "п" * 300, "from": [1], "at": DAY.isoformat()}
+                for i in range(300)
+            ],
+        )
+        store.set(
+            db,
+            "letters",
+            [
+                {
+                    "text": "ш" * 3000,
+                    "written_at": (DAY - timedelta(days=9, minutes=i)).isoformat(),
+                    "open_at": (DAY - timedelta(days=1)).isoformat(),
+                }
+                for i in range(5)
+            ],
+        )
+        store.set(
+            db,
+            "reminders",
+            [
+                {
+                    "text": "н" * 200,
+                    "set_at": (DAY - timedelta(hours=5, minutes=i)).isoformat(),
+                    "due_at": (DAY - timedelta(hours=1)).isoformat(),
+                    "when_visitor_writes": False,
+                    "shown": 0,
+                }
+                for i in range(30)
+            ],
+        )
+        store.set(
+            db,
+            "memory_notes",
+            {str(i): [{"note": "к" * 300, "at": DAY.isoformat()}] * 5 for i in range(1, 200)},
+        )
+        store.set(
+            db,
+            "world_today",
+            {
+                "date": "2026-11-06",
+                "items": [
+                    {"kind": "news", "title": "з" * 120, "text": "т" * 220, "url": "https://x"}
+                    for _ in range(6)
+                ],
+            },
+        )
+        store.set(db, "open_questions", ["в" * 160] * 8)
+        store.set(db, "lessons", ["у" * 160] * 8)
+        store.set(
+            db,
             "preferences",
             {
                 f"project:p{i}": {

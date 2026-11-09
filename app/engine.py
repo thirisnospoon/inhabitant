@@ -7,8 +7,8 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from app import mind, selfhood
 from app import projects as project_history
-from app import selfhood
 from app import telegram as messaging
 from app.artifacts import ArtifactRegistry
 from app.creative import MidiSpec, SvgSpec, ToolResult, render_midi, render_svg
@@ -19,7 +19,7 @@ from app.network import NetworkDenied
 from app.storage import KNOWLEDGE_READ_BYTES, Store, artifact_spec_excerpt, bounded_context
 from app.world_events import world_events
 
-CONTEXT_BYTES = 30000
+CONTEXT_BYTES = 34000
 
 
 class Engine:
@@ -33,7 +33,9 @@ class Engine:
         sleep_enabled: bool = False,
         messaging_enabled: bool = False,
         associations: Any = None,
+        wandering_enabled: bool = False,
     ):
+        self.wandering_enabled = wandering_enabled
         self.associations = associations
         self.messaging_enabled = messaging_enabled
         self.sleep_enabled = sleep_enabled
@@ -183,14 +185,50 @@ class Engine:
             "search_web": "Only when network.enabled: search Wikipedia (ru and en) for search_query "
             "(1..200 chars). Results become links you can open with fetch_source. Searches are "
             "scarce (network.search_daily_limit per day): search for what you genuinely want.",
+            "keep_fragment": "Put a fragment you liked into your anthology: text is the fragment "
+            "(1..1500 chars, quoted from source_event_ids, 1..8 required), reason says why it "
+            "stayed with you. anthology shows a couple of entries when you leaf through it.",
+            "write_letter": "Write a letter to your future self (text 1..3000 chars), sealed for "
+            "open_after_days (1..365). You will not see it until then; letters shows what waits.",
             "candidate_order": "Listing order is not priority; candidates are optional opportunities.",
         }
         context["appraisal_policy"] = selfhood.APPRAISAL_POLICY
-        context["mind_policy"] = selfhood.MIND_POLICY
+        context["mind_policy"] = selfhood.MIND_POLICY + " " + mind.TOOLS_POLICY
         provider = self.provider.name
         with self.store.transaction() as db:
             context.update(selfhood.self_context(self.store, db))
             context["visitor"] = selfhood.visitor_context(self.store, db)
+            now = self.clock.now()
+            context["reading"] = [
+                item
+                for item in mind.reading_state(
+                    context.get("library", []),
+                    mind.reading_history(self.store, db, provider),
+                    now,
+                )
+                if item["opened_times"]
+            ]
+            context["time_sense"] = mind.time_sense(self.store, db, provider, now)
+            context["desk"] = self.store.get(db, "desk") or []
+            context["world_today"] = (self.store.get(db, "world_today") or {}).get("items", [])
+            # Sections appear only when they hold something, so emptiness costs nothing.
+            optional = {
+                "affect": mind.affect(self.store, db, now)
+                if self.store.get(db, "appraisals")
+                else None,
+                "anthology": mind.anthology_view(self.store, db, now)
+                if self.store.get(db, "anthology")
+                else None,
+                "reminders": mind.due_reminders(self.store, db, now, visitor_present=False),
+                "letters": mind.letters_context(self.store, db, now)
+                if self.store.get(db, "letters")
+                else None,
+                "old_work": mind.old_work(self.store, db, provider, now),
+            }
+            context.update({key: value for key, value in optional.items() if value})
+            mind.attach_memory_notes(
+                self.store, db, [*context.get("events", []), *context.get("memory", [])]
+            )
             contact = (
                 messaging.outbound_state(self.store, db, self.clock.now(), provider)
                 if self.messaging_enabled
@@ -209,8 +247,14 @@ class Engine:
                     context["sleep"]["weekly"] = selfhood.weekly_context(
                         self.store, db, self.clock.now()
                     )
-            kept = self.store.get(db, "kept_memories")
+                    context["sleep"]["weekly"]["mirror"] = mind.mirror(
+                        self.store, db, provider, self.clock.now()
+                    )
+            kept = mind.protected_memories(self.store, db)
         context["associations"] = self._associations(context, kept)
+        if context["associations"]:
+            with self.store.transaction() as db:
+                mind.attach_memory_notes(self.store, db, context["associations"])
         if contact and contact["reachable"]:
             context["contact"] = contact
             if contact["can_write_first"]:
@@ -222,7 +266,18 @@ class Engine:
                 )
         if night is not None:
             # Sleep looks back over the day; daytime cues only take room.
-            for key in ("last_expectation", "mind_policy", "last_dream", "associations"):
+            for key in (
+                "last_expectation",
+                "mind_policy",
+                "last_dream",
+                "associations",
+                "reading",
+                "old_work",
+                "reminders",
+                "letters",
+                "world_today",
+                "anthology",
+            ):
                 context.pop(key, None)
             # Night is not a menu choice: the only action is to sleep.
             context["available_actions"] = {"sleep": selfhood.SLEEP_ACTION}
@@ -295,7 +350,11 @@ class Engine:
         source_id = db.execute(
             "SELECT id FROM events WHERE operation_id=?", (operation_id,)
         ).fetchone()[0]
-        life_kind = "chat" if kind == "send_message" else kind
+        life_kind = {
+            "send_message": "chat",
+            "write_letter": "write",
+            "keep_fragment": "reflect",
+        }.get(kind, kind)
         state = transition(
             self.store.get(db, "life_state"),
             self.store.life_owner(self.provider.name),
@@ -784,6 +843,33 @@ class Engine:
             )
             activity, detail = "Пишет собеседнику", text
             metadata = {"channel": "telegram", "epistemic": "conversation"}
+        elif decision.kind == "keep_fragment":
+            text = decision.text.strip()
+            if len(text) > 1500:
+                raise ValueError("A kept fragment is at most 1500 characters")
+            origins = [m["id"] for m in memories if m["id"] in decision.source_event_ids]
+            if not origins:
+                raise ValueError("A kept fragment needs existing source_event_ids")
+            size = mind.keep_fragment(
+                self.store, db, text, decision.reason, origins, self.clock.now()
+            )
+            activity, detail = "Сохраняет фрагмент в антологию", text
+            metadata = {
+                "source_event_ids": origins,
+                "why": decision.reason[:300],
+                "anthology_size": size,
+                "epistemic": "kept_fragment",
+            }
+        elif decision.kind == "write_letter":
+            text = decision.text.strip()
+            if len(text) > 3000:
+                raise ValueError("A letter is at most 3000 characters")
+            opens = mind.write_letter(
+                self.store, db, text, decision.open_after_days, self.clock.now()
+            )
+            # The letter itself stays sealed: neither events nor memory show its text.
+            activity, detail = "Пишет письмо себе в будущее", f"Письмо запечатано до {opens}."
+            metadata = {"open_on": opens, "epistemic": "sealed_letter"}
         elif decision.kind == "sleep":
             if sleep_input is None:
                 raise ValueError("Sleep requires a validated self-model and day note")
@@ -880,6 +966,17 @@ class Engine:
             selfhood.record_appraisal(
                 self.store, db, provider, decision.appraisal, self.clock.now()
             )
+        now = self.clock.now()
+        if decision.desk is not None:
+            mind.apply_desk(self.store, db, provider, decision.desk, now)
+        if decision.memory_note is not None:
+            mind.add_memory_note(self.store, db, provider, decision.memory_note, now)
+        if decision.remind_later.strip():
+            mind.add_reminder(
+                self.store, db, decision.remind_later, decision.remind_after_hours, now
+            )
+        mind.reminders_seen(self.store, db, context.get("reminders") or [])
+        mind.letters_opened(self.store, db, (context.get("letters") or {}).get("arrived", []), now)
         if decision.kind == "sleep" and sleep_input is not None:
             selfhood.apply_sleep(
                 self.store,
@@ -890,6 +987,36 @@ class Engine:
                 metadata["important_event_ids"],
                 self.clock.now(),
             )
+
+    def wander(self) -> bool:
+        """During a long rest the mind drifts: one cheap free thought, rarely."""
+        muse = getattr(self.provider, "muse", None)
+        if not self.wandering_enabled or muse is None:
+            return False
+        if self.chat_lock.locked() or not self.operation_lock.acquire(blocking=False):
+            return False
+        try:
+            now = self.clock.now()
+            with self.state_lock, self.store.transaction() as db:
+                if (
+                    self.store.get(db, "paused")
+                    or selfhood.night_id(now) is not None
+                    or not mind.wander_due(self.store, db, now)
+                ):
+                    return False
+                # Claim the slot first, so a failed call is never retried at once.
+                mind.claim_wander(self.store, db, now)
+            text = muse(mind.wander_context(self.context()))
+            text = " ".join(str(text).split())[:500] if isinstance(text, str) else ""
+            if not text:
+                return False
+            with self.state_lock, self.store.transaction() as db:
+                mind.record_wander(self.store, db, self.provider.name, text, self.clock.now())
+            return True
+        except (ProviderUnavailable, ValueError):
+            return False
+        finally:
+            self.operation_lock.release()
 
     def pause(self, paused: bool) -> None:
         with self.state_lock, self.store.transaction() as db:
@@ -914,6 +1041,10 @@ class Engine:
         "context_policy",
         "mind_policy",
         "last_expectation",
+        "reading",
+        "old_work",
+        "letters",
+        "world_today",
     )
 
     def dialogue_context(self, text: str, person: str | None, channel: str) -> dict[str, Any]:
@@ -924,6 +1055,9 @@ class Engine:
             context["you_are"] = "asleep at night; the message woke you"
         with self.store.transaction() as db:
             context["visitor"] = selfhood.visitor_context(self.store, db, person)
+            context["reminders"] = mind.due_reminders(
+                self.store, db, self.clock.now(), visitor_present=True
+            )
         context["visitor"]["channel"] = channel
         context["how_your_memory_works"] = (
             "Every message is stored permanently. Recent ones are in messages; older ones "
@@ -956,7 +1090,8 @@ class Engine:
                     created_at=self.clock.now().isoformat(),
                 )
             try:
-                answer = self.provider.reply(text, self.dialogue_context(text, person, channel))
+                talk = self.dialogue_context(text, person, channel)
+                answer = self.provider.reply(text, talk)
                 if not isinstance(answer, str) or not answer.strip():
                     raise ValueError("Provider returned empty response")
                 with self.store.transaction() as db:
@@ -988,6 +1123,7 @@ class Engine:
                         created_at=self.clock.now().isoformat(),
                     )
                     self._save_life(db, "chat", operation)
+                    mind.reminders_seen(self.store, db, talk.get("reminders") or [])
                 return answer[:20000]
             except ProviderUnavailable as exc:
                 self._error(exc.failure_code, exc.public_message)

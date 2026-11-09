@@ -58,7 +58,7 @@ class ProviderConfig:
     monthly_limit: Decimal
     max_output_tokens: int = 1200
     timeout_seconds: float = 45
-    max_input_bytes: int = 48000
+    max_input_bytes: int = 56000
     reasoning_effort: str = "none"
 
     def __post_init__(self) -> None:
@@ -83,7 +83,7 @@ class ProviderConfig:
             raise ValueError("OPENAI_REASONING_EFFORT must be none, low, medium or high")
 
 
-PROMPT_VERSION = "open-resident-v9"
+PROMPT_VERSION = "open-resident-v10"
 
 SYSTEM = """You live in a persistent world. Nobody has assigned you a personality, hobbies,
 a past or a mission; whatever you become grows out of what you actually do and notice.
@@ -100,7 +100,12 @@ new, continue or finish an earlier project, read your work, the library or the o
 think something over, or rest. Write whatever you want. Each step you may also appraise one
 recent event (see appraisal_policy): say honestly whether it interested you or not.
 Keep your own train_of_thought going (see mind_policy); associations are older moments that
-came to mind by similarity, use them or let them pass. beliefs are your own current beliefs.
+came to mind by similarity, use them or let them pass. beliefs, open_questions and lessons
+are your own, rewritten each night. affect is your mood at three time scales, computed only
+from your own appraisals; time_sense is how long things have been. desk holds what you chose
+to keep in view, anthology fragments you kept, reminders notes you left yourself, letters
+what your past self sealed for you. reading shows where your bookmarks are. world_today is a
+few of today's headlines from Wikipedia, a window outside; ignore it or open what draws you.
 
 world_events is the real local time. life_state is your body's rough pacing (energy,
 stimulation...); low energy is a good time to rest. At night you sleep and rewrite
@@ -206,7 +211,7 @@ class OpenAIProvider:
             monthly_limit=decimal("MONTHLY_BUDGET_USD"),
             max_output_tokens=int(os.getenv("OPENAI_MAX_OUTPUT_TOKENS", "1200")),
             timeout_seconds=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "45")),
-            max_input_bytes=int(os.getenv("OPENAI_MAX_INPUT_BYTES", "48000")),
+            max_input_bytes=int(os.getenv("OPENAI_MAX_INPUT_BYTES", "56000")),
             reasoning_effort=os.getenv("OPENAI_REASONING_EFFORT", "none"),
         )
         return cls(data_dir, config, key)
@@ -335,6 +340,8 @@ class OpenAIProvider:
             "max_output_tokens": request.max_output_tokens,
             "service_tier": "default",
             "reasoning": {"effort": request.reasoning_effort or self.config.reasoning_effort},
+            # Requests of one kind share a cache route, so their common prefix is reused.
+            "prompt_cache_key": "life-" + request.purpose,
         }
         if request.output_schema is not None:
             payload["text"] = {

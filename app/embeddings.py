@@ -23,6 +23,8 @@ DIMENSIONS = 256
 DAILY_TOKEN_CAP = 500_000  # about $0.01/day at $0.02 per million tokens
 INDEXED_KINDS = (
     "write",
+    "wander",
+    "keep_fragment",
     "read_source",
     "reflect",
     "sleep",

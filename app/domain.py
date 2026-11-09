@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.mind import DeskChange, MemoryNote
 from app.projects import ProjectPlan
 
 
@@ -45,6 +46,8 @@ class Decision(BaseModel):
         "sleep",
         "send_message",
         "search_web",
+        "keep_fragment",
+        "write_letter",
     ]
     reason: str = Field(min_length=1, max_length=1000)
     text: str = Field(default="", max_length=10000)
@@ -64,6 +67,11 @@ class Decision(BaseModel):
     thought: str = Field(default="", max_length=500)
     expectation: str = Field(default="", max_length=300)
     search_query: str = Field(default="", max_length=200)
+    desk: DeskChange | None = None
+    memory_note: MemoryNote | None = None
+    remind_later: str = Field(default="", max_length=200)
+    remind_after_hours: int = Field(default=0, ge=0, le=168)
+    open_after_days: int = Field(default=0, ge=0, le=365)
     knowledge_id: str = Field(default="", max_length=80, pattern=r"^[a-zA-Z0-9_-]*$")
     knowledge_version: int = Field(default=0, ge=0, le=2147483647)
     correction_reason: str = Field(default="", max_length=500)
@@ -76,6 +84,12 @@ class Decision(BaseModel):
             raise ValueError("A search needs search_query")
         if self.kind != "search_web" and self.search_query:
             raise ValueError("search_query belongs only to search_web")
+        if self.kind == "write_letter" and (not self.text.strip() or self.open_after_days < 1):
+            raise ValueError("A letter needs text and open_after_days of at least 1")
+        if self.kind != "write_letter" and self.open_after_days:
+            raise ValueError("open_after_days belongs only to write_letter")
+        if self.kind == "keep_fragment" and (not self.text.strip() or not self.source_event_ids):
+            raise ValueError("A kept fragment needs its text and source_event_ids")
         if self.kind == "send_message" and not self.text.strip():
             raise ValueError("A message needs text")
         if self.kind == "sleep" and not self.text.strip():

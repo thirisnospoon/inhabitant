@@ -281,7 +281,7 @@ def test_schema6_backup_migration_preserves_original_world_and_rolls_back_fault(
 def test_knowledge_decision_contract_uses_small_json_text_not_nested_schema():
     schema = json.dumps(Decision.model_json_schema())
     assert "KnowledgeInput" not in schema
-    assert len(schema.encode()) < 5000
+    assert len(schema.encode()) < 6500
     for fields in (
         {"kind": "remember_knowledge", "text": ""},
         {"kind": "read_knowledge", "knowledge_id": ""},
