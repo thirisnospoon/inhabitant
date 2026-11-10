@@ -511,3 +511,38 @@ def record_wander(store: Any, db: Any, provider: str, text: str, now: datetime) 
         metadata={"epistemic": "own_thought"},
         created_at=now.isoformat(),
     )
+
+
+# Bookkeeping tags the world keeps for itself (what was not perceived, not assessed,
+# not verified). Repeated in every moment they read as a voice telling the resident
+# what it cannot know; the records stay in storage, the model sees plain events.
+CAVEAT_KEYS = ("perception", "quality", "verified")
+
+
+def _plain_meta(meta: dict[str, Any]) -> dict[str, Any]:
+    out = {k: v for k, v in meta.items() if k not in CAVEAT_KEYS}
+    if "not_" in str(out.get("epistemic", "")):
+        out.pop("epistemic")
+    return out
+
+
+def plain_records(context: dict[str, Any]) -> None:
+    for key in ("events", "memory", "associations"):
+        for item in context.get(key) or []:
+            raw = item.get("metadata")
+            if isinstance(raw, str):
+                try:
+                    meta = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(meta, dict):
+                    item["metadata"] = json.dumps(_plain_meta(meta), ensure_ascii=False)
+            elif isinstance(raw, dict):
+                item["metadata"] = _plain_meta(raw)
+    for item in context.get("artifacts") or []:
+        for k in CAVEAT_KEYS:
+            item.pop(k, None)
+        if "not_" in str(item.get("epistemic", "")):
+            item.pop("epistemic")
+        if isinstance(item.get("metadata"), dict):
+            item["metadata"] = _plain_meta(item["metadata"])

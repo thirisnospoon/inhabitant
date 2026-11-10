@@ -126,6 +126,19 @@ def first_messages(store: Any, db: Any, provider: str) -> set[str]:
     }
 
 
+def asked_first(store: Any, db: Any, now: datetime, provider: str) -> dict[str, Any] | None:
+    """What the resident itself raised in its last first message, for a day after."""
+    row = db.execute(
+        "SELECT created_at,detail FROM events WHERE kind='send_message' AND "
+        + store.scope("events", provider)
+        + " ORDER BY id DESC LIMIT 1",
+        (store.scope_value(provider),),
+    ).fetchone()
+    if row is None or now - datetime.fromisoformat(row[0]) > UNANSWERED_WAIT:
+        return None
+    return {"at": row[0], "text": row[1][:1000]}
+
+
 def queue_outbound(store: Any, db: Any, text: str, now: datetime, provider: str) -> None:
     if not outbound_state(store, db, now, provider)["can_write_first"]:
         raise ValueError("Writing first is not appropriate right now")

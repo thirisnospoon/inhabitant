@@ -316,6 +316,7 @@ class Engine:
             # Night is not a menu choice: the only action is to sleep.
             context["available_actions"] = {"sleep": selfhood.SLEEP_ACTION}
             context["candidate_intentions"] = []
+        mind.plain_records(context)
         return bounded_context(context, limit=CONTEXT_BYTES)
 
     def _associations(self, context: dict[str, Any], kept: list[int] | None) -> list[dict]:
@@ -613,12 +614,16 @@ class Engine:
         if decision.kind in {"create_svg", "create_midi"}:
             if creative is None:
                 raise ValueError("Creative creation requires generated and validated bytes")
-            result, _ = creative
+            result, spec = creative
             expected_kind = "svg" if decision.kind == "create_svg" else "midi"
             if result.kind != expected_kind:
                 raise ValueError("Creative result kind does not match the chosen action")
             activity = "Создаёт SVG" if result.kind == "svg" else "Создаёт MIDI"
-            detail = "Создан ограниченный артефакт с проверенными байтами; восприятие и художественное качество не оценены."
+            detail = (
+                f"SVG сохранён: {len(spec.elements)} фигур."
+                if isinstance(spec, SvgSpec)
+                else f"MIDI сохранён: {len(spec.notes)} нот."
+            )
             metadata = {
                 "artifact_id": str(uuid4()),
                 "sha256": result.sha256,
@@ -636,7 +641,7 @@ class Engine:
             excerpt = artifact_spec_excerpt(artifact, decision.source_offset, decision.source_limit)
             activity, detail = (
                 "Читает спецификацию артефакта",
-                "Получен ограниченный фрагмент оригинальной спецификации; это не просмотр изображения и не прослушивание звука.",
+                f"Открыта спецификация: {excerpt['count']} элементов с позиции {excerpt['offset']}.",
             )
             metadata = {
                 "artifact_id": artifact["id"],
@@ -661,7 +666,7 @@ class Engine:
                 saved = knowledge
                 activity, detail = (
                     "Читает запись знаний",
-                    "Получен ограниченный фрагмент сохранённого утверждения; чтение не подтверждает его истинность.",
+                    "Открыта сохранённая запись знаний.",
                 )
             else:
                 value = KnowledgeInput.model_validate_json(decision.text)
@@ -669,7 +674,7 @@ class Engine:
                     saved = repository.create(value, operation_id=operation + ":result", db=db)
                     activity, detail = (
                         "Сохраняет утверждение",
-                        "Записано пересматриваемое утверждение с источниками; это не проверенный факт.",
+                        "Утверждение записано вместе с источниками.",
                     )
                 else:
                     saved = repository.update(
@@ -737,7 +742,7 @@ class Engine:
                     links.append(item)
                     link_bytes += size
             activity = f"Сохраняет веб-источник: {saved['title']}"
-            detail = "Публичная страница получена и сохранена в библиотеке. Содержание ещё не прочитано и не проверено."
+            detail = "Страница сохранена в библиотеке."
             metadata = {
                 "source_id": saved["id"],
                 "source_import_event_id": saved["source_event_id"],
@@ -833,7 +838,7 @@ class Engine:
             sources = memories[:8] or context["events"][:5]
             if not sources or not decision.text.strip():
                 raise ValueError("Reflection requires source events and a hypothesis")
-            activity, detail = "Формулирует гипотезу об опыте", decision.text
+            activity, detail = "Обдумывает", decision.text
             metadata = {"source_event_ids": [m["id"] for m in sources], "epistemic": "hypothesis"}
         elif decision.kind == "finish":
             if not project or project["status"] != "active":
@@ -845,7 +850,7 @@ class Engine:
             )
             activity, detail = (
                 f"Завершает: {project['title']}",
-                "Существующий проект отмечен завершённым; артефакт сохранён.",
+                "Проект завершён.",
             )
             metadata = {"project_id": project_id, "epistemic": "event"}
         elif decision.kind == "rest":
@@ -1126,6 +1131,10 @@ class Engine:
         context["visitor"]["channel"] = channel
         if "contact" in context:
             context["contact"]["how_writing_first_works"] = messaging.writing_first_rules()
+            with self.store.transaction() as db:
+                asked = messaging.asked_first(self.store, db, self.clock.now(), self.provider.name)
+            if asked:
+                context["you_asked_first"] = asked
         context["how_your_memory_works"] = (
             "Every message is stored permanently. Recent ones are in messages; older ones "
             "come back in memory when relevant. Each night you reread the day's conversation "

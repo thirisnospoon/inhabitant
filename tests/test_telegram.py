@@ -167,3 +167,40 @@ def test_dialogue_explains_writing_first_and_marks_own_first_messages(tmp_path):
     assert own and own[0]["you_wrote_first"] is True
     replies = [m for m in context["messages"] if m["role"] == "assistant" and m is not own[0]]
     assert all("you_wrote_first" not in m for m in replies)
+
+
+def test_dialogue_keeps_own_first_question_for_a_day(tmp_path):
+    provider = Recording([message("Тебе этот сдвиг кажется главным?")])
+    engine = Engine(Store(tmp_path), provider, Clock(NOON), messaging_enabled=True)
+    with engine.store.transaction() as db:
+        engine.store.set(db, "telegram_chats", {str(OWNER): OWNER})
+    engine.step()
+    engine.clock.time = NOON + timedelta(hours=4)
+    transport = Transport([update(1, OWNER, "а сейчас что делаешь")])
+    telegram.TelegramBridge(engine, "t", {OWNER}, owner=OWNER, transport=transport).poll_once()
+    assert provider.contexts[-1]["you_asked_first"]["text"] == "Тебе этот сдвиг кажется главным?"
+    engine.clock.time = NOON + timedelta(hours=25)
+    transport.updates = [update(2, OWNER, "привет")]
+    telegram.TelegramBridge(engine, "t", {OWNER}, owner=OWNER, transport=transport).poll_once()
+    assert "you_asked_first" not in provider.contexts[-1]
+
+
+def test_context_hides_caveat_tags_but_keeps_fiction_marks():
+    from app import mind
+
+    context = {
+        "events": [
+            {
+                "metadata": '{"epistemic": "validated_artifact_not_perception_or_quality", '
+                '"perception": "not_recorded", "quality": "not_assessed", "artifact_id": "a"}'
+            },
+            {"metadata": '{"epistemic": "fiction"}'},
+        ],
+        "artifacts": [
+            {"epistemic": "generated_svg_not_viewed", "quality": "not_assessed", "id": "x"}
+        ],
+    }
+    mind.plain_records(context)
+    assert context["events"][0]["metadata"] == '{"artifact_id": "a"}'
+    assert context["events"][1]["metadata"] == '{"epistemic": "fiction"}'
+    assert context["artifacts"] == [{"id": "x"}]
