@@ -340,8 +340,22 @@ def day_review(store: Any, db: Any, provider: str) -> dict[str, Any]:
     ][-20:]
     biography = store.get(db, "autobiography") or []
     since_at = biography[-1]["written_at"] if biography else ""
+    first = {
+        row[0]
+        for row in db.execute(
+            "SELECT detail FROM events WHERE kind='send_message' AND "
+            + store.scope("events", provider),
+            (store.scope_value(provider),),
+        )
+    }
+
+    def who(role: str, text: str) -> str:
+        if role == "user":
+            return "visitor"
+        return "you (wrote first)" if text in first else "you"
+
     conversation = [
-        f"{'visitor' if row[0] == 'user' else 'you'} {row[1][11:16]}: {row[2][:400]}"
+        f"{who(row[0], row[2])} {row[1][11:16]}: {row[2][:400]}"
         for row in db.execute(
             "SELECT role,created_at,text FROM messages WHERE "
             + store.scope("messages", provider)

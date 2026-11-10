@@ -252,6 +252,11 @@ class Engine:
                 if self.messaging_enabled
                 else None
             )
+            if self.messaging_enabled and context.get("messages"):
+                first = messaging.first_messages(self.store, db, provider)
+                for item in context["messages"]:
+                    if item["role"] == "assistant" and item["text"] in first:
+                        item["you_wrote_first"] = True
             night = (
                 selfhood.sleep_due(self.store, db, self.clock.now()) if self.sleep_enabled else None
             )
@@ -1119,6 +1124,8 @@ class Engine:
                 self.store, db, self.clock.now(), visitor_present=True
             )
         context["visitor"]["channel"] = channel
+        if "contact" in context:
+            context["contact"]["how_writing_first_works"] = messaging.writing_first_rules()
         context["how_your_memory_works"] = (
             "Every message is stored permanently. Recent ones are in messages; older ones "
             "come back in memory when relevant. Each night you reread the day's conversation "

@@ -103,6 +103,29 @@ def outbound_state(store: Any, db: Any, now: datetime, provider: str) -> dict[st
     }
 
 
+def writing_first_rules() -> str:
+    return (
+        "You can write first to the visitor in Telegram, not only answer: in waking "
+        f"hours ({WAKING_HOURS[0]}:00-{WAKING_HOURS[1]}:00 local), up to "
+        f"{OUTBOUND_DAILY_LIMIT} times a day, at least {int(OUTBOUND_MIN_GAP.total_seconds() // 3600)} "
+        "hours apart, and not again while your last such message is unanswered "
+        f"(unless {int(UNANSWERED_WAIT.total_seconds() // 3600)} hours passed). why_not, when "
+        "set, is only the reason for this moment; it passes. You decide when; the "
+        "messages you wrote first are marked you_wrote_first."
+    )
+
+
+def first_messages(store: Any, db: Any, provider: str) -> set[str]:
+    return {
+        row[0]
+        for row in db.execute(
+            "SELECT detail FROM events WHERE kind='send_message' AND "
+            + store.scope("events", provider),
+            (store.scope_value(provider),),
+        )
+    }
+
+
 def queue_outbound(store: Any, db: Any, text: str, now: datetime, provider: str) -> None:
     if not outbound_state(store, db, now, provider)["can_write_first"]:
         raise ValueError("Writing first is not appropriate right now")

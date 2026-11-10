@@ -146,3 +146,24 @@ def test_dialogue_knows_the_owner_and_has_no_action_menu(tmp_path):
     assert context["visitor"]["relation"] == "the person who created and runs this world"
     assert context["visitor"]["channel"] == "telegram"
     assert engine.context()["visitor"]["telegram_username"] == "benbarrett"
+
+
+def test_dialogue_explains_writing_first_and_marks_own_first_messages(tmp_path):
+    provider = Recording([message("Я всё ещё думаю о сцене")])
+    engine = Engine(Store(tmp_path), provider, Clock(NOON), messaging_enabled=True)
+    with engine.store.transaction() as db:
+        engine.store.set(db, "telegram_chats", {str(OWNER): OWNER})
+    engine.step()
+    engine.clock.time = datetime(2026, 11, 7, 6, 56, tzinfo=UTC)  # 08:56 local, before waking hours
+    bridge = telegram.TelegramBridge(
+        engine, "t", {OWNER}, owner=OWNER, transport=Transport([update(1, OWNER, "пиши мне")])
+    )
+    bridge.poll_once()
+    context = provider.contexts[-1]
+    assert context["contact"]["can_write_first"] is False
+    assert "You can write first" in context["contact"]["how_writing_first_works"]
+    assert "it passes" in context["contact"]["how_writing_first_works"]
+    own = [m for m in context["messages"] if m["text"] == "Я всё ещё думаю о сцене"]
+    assert own and own[0]["you_wrote_first"] is True
+    replies = [m for m in context["messages"] if m["role"] == "assistant" and m is not own[0]]
+    assert all("you_wrote_first" not in m for m in replies)
