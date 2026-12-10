@@ -11,4 +11,4 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true
     --mount "type=bind,src=$project_dir/scripts,dst=/checks,readonly" \
     -e MODEL_PROVIDER=fake -e DATA_DIR=/tmp/test-import \
     -e PYTHONPATH=/tmp/checkdeps:/opt/character \
-    life-experiment-character sh /checks/test-container.sh --inside
+    inhabitant-character sh /checks/test-container.sh --inside

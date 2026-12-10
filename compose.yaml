@@ -1,4 +1,4 @@
-name: life-experiment
+name: inhabitant
 services:
   character:
     build: .
